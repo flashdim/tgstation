@@ -2,21 +2,6 @@
 # The base smoke network is internal, and Docker does not publish ports for
 # internal-only networks, so attach the services to a second network for publishing.
 services:
-  database:
-    image: mysql:8.0
-    environment:
-      MYSQL_ROOT_PASSWORD: ${SMOKE_DB_PASSWORD:-}
-      MYSQL_ROOT_HOST: "%"
-    ports:
-      - "127.0.0.1::3306"
-    networks:
-      - published
-    healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u root --silent"]
-      interval: 2s
-      timeout: 5s
-      retries: 60
-
   tgstation-agent:
     ports:
       - "127.0.0.1::8000"

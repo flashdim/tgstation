@@ -15,10 +15,10 @@ malformed-response phase has 180 seconds for its two failure checks. Other phase
 90 seconds each. All waits are capped by the overall `--timeout` (default 3000 seconds).
 
 The CI job `.github/workflows/ai_agent_smoke.yml` uses the compiled CI artifact, Delta Station and
-the agent fixture pinned in that workflow. It starts the fixture's Compose services and a disposable
-MySQL database with loopback ports, creates a disposable game deployment, runs the test, preserves
-game diagnostics and tears down the containers and deployment. See that workflow for the BYOND,
-rust-g, Dreamluau, database and deployment setup needed to run it locally.
+the agent fixture pinned in that workflow. It starts the fixture's Compose services with loopback
+ports, creates a disposable game deployment, runs the test, preserves game diagnostics and tears
+down the containers. See that workflow for the BYOND, rust-g, Dreamluau, database and deployment
+setup needed to run it locally.
 
 Once those prerequisites are prepared and the agent and mock provider are listening on loopback,
 invoke the runner against the disposable deployment:

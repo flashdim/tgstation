@@ -36,10 +36,7 @@ jobs:
         run: bash tools/ci/install_rust_g.sh
 
       - name: Install dreamluau
-        run: |
-          set -e
-          sudo apt-get install -y --no-install-recommends libstdc++6:i386
-          bash tools/ci/install_dreamluau.sh
+        run: bash tools/ci/install_dreamluau.sh
 
       - name: Download compiled game
         uses: actions/download-artifact@v8
@@ -50,20 +47,11 @@ jobs:
       - name: Set up database
         run: |
           set -e
-          SMOKE_DB_PASSWORD=$(openssl rand -hex 32)
-          echo "::add-mask::$SMOKE_DB_PASSWORD"
-          echo "SMOKE_DB_PASSWORD=$SMOKE_DB_PASSWORD" >> "$GITHUB_ENV"
-          export SMOKE_DB_PASSWORD
-          docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml \
-            up -d --wait --wait-timeout 180 database
-          database=$(docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml port database 3306)
-          echo "SMOKE_DB_PORT=${database##*:}" >> "$GITHUB_ENV"
-          docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml \
-            exec -T -e MYSQL_PWD="$SMOKE_DB_PASSWORD" database mysql -u root -e 'CREATE DATABASE tg_ci; CREATE DATABASE tg_ci_prefixed;'
-          docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml \
-            exec -T -e MYSQL_PWD="$SMOKE_DB_PASSWORD" database mysql -u root tg_ci < SQL/tgstation_schema.sql
-          docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml \
-            exec -T -e MYSQL_PWD="$SMOKE_DB_PASSWORD" database mysql -u root tg_ci_prefixed < SQL/tgstation_schema_prefixed.sql
+          sudo systemctl start mysql
+          mysql --defaults-extra-file=tools/ci/mysql_config.cnf -e 'CREATE DATABASE tg_ci;'
+          mysql --defaults-extra-file=tools/ci/mysql_config.cnf tg_ci < SQL/tgstation_schema.sql
+          mysql --defaults-extra-file=tools/ci/mysql_config.cnf -e 'CREATE DATABASE tg_ci_prefixed;'
+          mysql --defaults-extra-file=tools/ci/mysql_config.cnf tg_ci_prefixed < SQL/tgstation_schema_prefixed.sql
 
       - name: Run smoke tooling tests
         run: python3 -m unittest discover -s tools/ai_agent_smoke -p 'test_*.py'
@@ -86,7 +74,6 @@ jobs:
           tools/deploy.sh ai_smoke_test
           mkdir -p ai_smoke_test/config ai_smoke_test/data
           cp tools/ci/ci_config.txt ai_smoke_test/config/config.txt
-          sed -i "s/^PORT 3306$/PORT $SMOKE_DB_PORT/; s/^FEEDBACK_PASSWORD$/FEEDBACK_PASSWORD $SMOKE_DB_PASSWORD/" ai_smoke_test/config/config.txt
           printf '%s\n' "$MAP_CONFIG" > ai_smoke_test/config/maps.txt
           cp _maps/map_jsons/deltastation.json ai_smoke_test/data/next_map.json
 
@@ -114,7 +101,3 @@ jobs:
           if [ -f agent-service/compose.smoke.yaml ]; then
             docker compose -f agent-service/compose.smoke.yaml -f tools/ai_agent_smoke/compose.ci.yaml down --volumes
           fi
-
-      - name: Remove disposable game
-        if: always()
-        run: rm -rf ai_smoke_test

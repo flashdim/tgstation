@@ -9,7 +9,7 @@ on:
 
 jobs:
   smoke:
-    runs-on: [self-hosted, linux, local]
+    runs-on: [self-hosted, ubuntu-noble, local]
     timeout-minutes: 55
     permissions:
       contents: read

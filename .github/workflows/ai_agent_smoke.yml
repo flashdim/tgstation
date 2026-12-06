@@ -44,15 +44,6 @@ jobs:
           name: build-artifact-${{ env.BYOND_MAJOR }}-${{ env.BYOND_MINOR }}
           path: ./
 
-      - name: Set up database
-        run: |
-          set -e
-          sudo systemctl start mysql
-          mysql --defaults-extra-file=tools/ci/mysql_config.cnf -e 'CREATE DATABASE tg_ci;'
-          mysql --defaults-extra-file=tools/ci/mysql_config.cnf tg_ci < SQL/tgstation_schema.sql
-          mysql --defaults-extra-file=tools/ci/mysql_config.cnf -e 'CREATE DATABASE tg_ci_prefixed;'
-          mysql --defaults-extra-file=tools/ci/mysql_config.cnf tg_ci_prefixed < SQL/tgstation_schema_prefixed.sql
-
       - name: Run smoke tooling tests
         run: python3 -m unittest discover -s tools/ai_agent_smoke -p 'test_*.py'
 

@@ -32,6 +32,9 @@ jobs:
       - name: Restore or install BYOND
         uses: ./.github/actions/restore_or_install_byond
 
+      - name: Verify BYOND installation in runner home
+        run: bash tools/ci/install_byond.sh
+
       - name: Install rust-g
         run: bash tools/ci/install_rust_g.sh
 

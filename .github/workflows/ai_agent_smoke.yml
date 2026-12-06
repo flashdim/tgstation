@@ -9,7 +9,7 @@ on:
 
 jobs:
   smoke:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, local]
     timeout-minutes: 55
     permissions:
       contents: read

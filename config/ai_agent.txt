@@ -36,6 +36,11 @@
 ## NPC speech without this provenance can still be heard. Poly remains filtered separately.
 #AI_AGENT_HEAR_CONTROLLER_SPEECH
 
+## Include visible crew appearance (visible name, face obscured, worn items) and held items in snapshots.
+## Disabled by default. The agent service must accept these optional crew entity fields first
+## (see tgstation-agent protocol docs); older versions reject ticks containing them.
+#AI_AGENT_SEND_CREW_APPEARANCE
+
 ## The agent must accept the protocol v1 communication action-result reasons
 ## invalid_channel and network_unavailable; older versions reject these tick requests.
 

@@ -524,6 +524,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"entities" = list(),
 		"truncated" = FALSE,
 	)
+	appearance_bytes_used = 0
 
 	// Report visible emergencies first, then crew and doors, in the eye's turf order.
 	for(var/turf/seen_turf as anything in visible_turfs)
@@ -636,6 +637,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	)
 	if(istext(job))
 		entity["job"] = job
+	if(kind == "crew")
+		add_crew_appearance(entity, target, eye)
 	entities += list(entity)
 	return TRUE
 

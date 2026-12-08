@@ -105,6 +105,7 @@
 #include "abductor_baton_spell.dm"
 #include "ablative_hud.dm"
 #include "achievements.dm"
+#include "ai_agent_appearance.dm"
 #include "ai_agent_config.dm"
 #include "ai_agent_lifecycle.dm"
 #include "ai_agent_navigation.dm"

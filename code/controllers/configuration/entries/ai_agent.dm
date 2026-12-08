@@ -4,6 +4,9 @@
 /// Allow controller-generated speech into agent perception.
 /datum/config_entry/flag/ai_agent_hear_controller_speech
 
+/// Send visible crew appearance and held items in snapshots. Requires a service that accepts them.
+/datum/config_entry/flag/ai_agent_send_crew_appearance
+
 /// Base URL of the AI agent service.
 /datum/config_entry/string/ai_agent_url
 	default = "http://tgstation-agent:8000"

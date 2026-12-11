@@ -1969,56 +1969,6 @@
 	max_events = null
 	return ..()
 
-/datum/controller/subsystem/ai_agent/test_reset/test_tick/arrival
-	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/test_tick/arrival
-	var/list/test_participant_keys = list()
-
-/datum/controller/subsystem/ai_agent/test_reset/test_tick/arrival/arrival_participant_key(mob/living/carbon/human/participant)
-	return test_participant_keys[REF(participant)]
-
-/obj/docking_port/mobile/arrivals/ai_agent_test
-	var/obj/docking_port/stationary/test_dock
-
-/obj/docking_port/mobile/arrivals/ai_agent_test/register()
-	return
-
-/obj/docking_port/mobile/arrivals/ai_agent_test/unregister()
-	return
-
-/obj/docking_port/mobile/arrivals/ai_agent_test/LateInitialize()
-	return
-
-/obj/docking_port/mobile/arrivals/ai_agent_test/get_docked()
-	return test_dock
-
-/obj/docking_port/stationary/ai_agent_test/register()
-	return
-
-/obj/docking_port/stationary/ai_agent_test/unregister()
-	return
-
-/datum/ai_agent_test_arrival_shuttle
-	var/obj/docking_port/mobile/arrivals/previous
-	var/obj/docking_port/mobile/arrivals/ai_agent_test/shuttle
-	var/obj/docking_port/stationary/ai_agent_test/destination
-
-/datum/ai_agent_test_arrival_shuttle/New(turf/location)
-	. = ..()
-	previous = SSshuttle.arrivals
-	shuttle = new(location)
-	destination = new(location)
-	shuttle.destination = destination
-	SSshuttle.arrivals = shuttle
-
-/datum/ai_agent_test_arrival_shuttle/Destroy()
-	SSshuttle.arrivals = previous
-	qdel(shuttle, force = TRUE)
-	qdel(destination, force = TRUE)
-	shuttle = null
-	destination = null
-	previous = null
-	return ..()
-
 /// Clears a test mind's allocated job so the mind cannot keep it from being garbage collected.
 /datum/ai_agent_test_role_guard
 	var/datum/mind/mind

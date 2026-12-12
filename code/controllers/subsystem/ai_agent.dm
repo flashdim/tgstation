@@ -554,7 +554,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		for(var/atom/target as anything in seen_turf)
 			if(istype(target, /mob/living))
 				var/mob/living/crew = target
-				if(crew == agent_ai || QDELETED(crew.mind) || crew.invisibility > eye.see_invisible)
+				// Include visible NPCs and wildlife, which may have neither a mind nor an AI controller.
+				if(crew == agent_ai || crew.invisibility > eye.see_invisible)
 					continue
 				var/list/state = list()
 				if(crew.stat == DEAD)
@@ -562,6 +563,11 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				else if(crew.health <= crew.crit_threshold)
 					state += "crit"
 				if(!append_snapshot_entity(snapshot, crew, "crew", state, eye, visible_turfs))
+					return snapshot
+			else if(istype(target, /obj/structure/blob))
+				if(target.invisibility > eye.see_invisible)
+					continue
+				if(!append_snapshot_entity(snapshot, target, "other", list(), eye, visible_turfs))
 					return snapshot
 			else if(istype(target, /obj/machinery/door/airlock))
 				var/obj/machinery/door/airlock/airlock = target

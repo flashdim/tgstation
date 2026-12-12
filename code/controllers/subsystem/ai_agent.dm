@@ -45,6 +45,7 @@ SUBSYSTEM_DEF(ai_agent)
 	var/reset_pending = FALSE
 	var/next_request_time = 0
 	var/retry_delay = 1 SECONDS
+	var/camera_location_failure_reported = FALSE
 	/// A successful reset is not evidence that the model can generate actions.
 	var/reset_complete = FALSE
 	/// Historical transport evidence only; neither value establishes provider readiness.
@@ -98,6 +99,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	reset_complete = previous.reset_complete
 	next_request_time = previous.next_request_time
 	retry_delay = previous.retry_delay
+	camera_location_failure_reported = previous.camera_location_failure_reported
 	last_tick_response_at = previous.last_tick_response_at
 	last_tick_response_id = previous.last_tick_response_id
 	personality_presets = previous.personality_presets
@@ -360,7 +362,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return null
 	var/turf/camera_turf = get_turf(eye)
 	if(!camera_turf || !is_camera_visible_turf(camera_turf))
-		return null
+		// The agent cannot issue a jump-to-camera action until it has a tick, so
+		// return its eye to the AI core before giving up on this tick.
+		agent_ai.view_core()
+		camera_turf = get_turf(eye)
+		if(!camera_turf || !is_camera_visible_turf(camera_turf))
+			return null
 	var/camera_area = sanitize_snapshot_text(get_area_name(camera_turf, TRUE))
 	if(!length(camera_area))
 		return null
@@ -547,7 +554,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		for(var/atom/target as anything in seen_turf)
 			if(istype(target, /mob/living))
 				var/mob/living/crew = target
-				if(crew == agent_ai || QDELETED(crew.mind) || crew.invisibility > eye.see_invisible)
+				// Include visible NPCs and wildlife, which may have neither a mind nor an AI controller.
+				if(crew == agent_ai || crew.invisibility > eye.see_invisible)
 					continue
 				var/list/state = list()
 				if(crew.stat == DEAD)
@@ -555,6 +563,11 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				else if(crew.health <= crew.crit_threshold)
 					state += "crit"
 				if(!append_snapshot_entity(snapshot, crew, "crew", state, eye, visible_turfs))
+					return snapshot
+			else if(istype(target, /obj/structure/blob))
+				if(target.invisibility > eye.see_invisible)
+					continue
+				if(!append_snapshot_entity(snapshot, target, "other", list(), eye, visible_turfs))
 					return snapshot
 			else if(istype(target, /obj/machinery/door/airlock))
 				var/obj/machinery/door/airlock/airlock = target
@@ -644,9 +657,15 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 /datum/controller/subsystem/ai_agent/proc/build_tick_payload()
 	var/list/camera = build_tick_camera()
 	if(!islist(camera))
-		report_failure("AI agent camera has no visible location; retrying with backoff.")
-		schedule_retry()
+		if(!camera_location_failure_reported)
+			report_failure("AI agent camera has no visible location; retrying at the normal tick interval.")
+			camera_location_failure_reported = TRUE
+		// Camera coverage is local state, not a failed remote request. Check it
+		// again at the normal cadence instead of applying exponential backoff.
+		retry_delay = 1 SECONDS
+		next_request_time = world.time + CONFIG_GET(number/ai_agent_tick_interval_ds)
 		return null
+	camera_location_failure_reported = FALSE
 	var/list/laws = serialize_laws(agent_ai?.laws)
 	var/list/status = serialize_status(agent_ai)
 	var/list/snapshot = build_tick_snapshot()

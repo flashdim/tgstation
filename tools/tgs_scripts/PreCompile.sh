@@ -87,6 +87,7 @@ cd "$original_dir"
 if [ ! -f "$1/libdreamluau.so" ]; then
     echo "Fetching dreamluau..."
 	curl -L -o "$1/libdreamluau.so" "https://github.com/tgstation/dreamluau/releases/download/0.3.0/libdreamluau.so"
+	chmod +775 "$1/libdreamluau.so"
 fi
 
 # compile tgui

@@ -1271,7 +1271,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	if(QDELETED(ai) || ai.stat == DEAD)
 		return agent_action_result("toggle_camera_light", action_index, FALSE, "dead")
+	var/old_state = ai.camera_light_on
 	ai.toggle_camera_light()
+	// The upstream proc has side effects (chat messages, camera light changes).
+	// Only report success if the state actually changed; a no-op must not start a cooldown.
+	if(ai.camera_light_on == old_state)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "failed")
 	return agent_action_result("toggle_camera_light", action_index, TRUE)
 
 /// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.

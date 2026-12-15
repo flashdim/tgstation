@@ -1506,6 +1506,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"state_laws" = list(),
 		"crew_manifest" = list(),
 		"crew_monitor" = list(),
+		"alert_list" = list(),
 		"pda_message" = list("target_ref", "message"),
 		"jump_to_camera" = list("target_ref"),
 		"track_mob" = list("mob_ref"),

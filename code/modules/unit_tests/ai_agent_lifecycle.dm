@@ -1789,6 +1789,8 @@
 		"truncated" = FALSE,
 	)
 	TEST_ASSERT_EQUAL(controller.get_action_handler("alert_list"), "handle_agent_alert_list", "Alert list must be in the action allowlist")
+	TEST_ASSERT(controller.valid_action_args(list("type" = "alert_list"), "alert_list"), "Alert list must accept its no-argument action")
+	TEST_ASSERT(!controller.valid_action_args(list("type" = "alert_list", "extra" = TRUE), "alert_list"), "Alert list must reject unexpected action arguments")
 	var/list/success = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
 	TEST_ASSERT(success["ok"], "A live clientless agent should receive the alert list")
 	var/list/decoded = json_decode(json_encode(success["alert_list"]))

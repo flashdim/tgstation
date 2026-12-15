@@ -999,6 +999,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = "handle_agent_toggle_door_open",
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
+		"toggle_camera_light" = "handle_agent_toggle_camera_light",
 	)
 	return action_handlers[action_type]
 
@@ -1265,6 +1266,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	result["alert_list"] = alerts
 	return result
 
+/// Toggle the AI's camera lights for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_camera_light(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "dead")
+	ai.toggle_camera_light()
+	return agent_action_result("toggle_camera_light", action_index, TRUE)
+
 /// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.
 /datum/controller/subsystem/ai_agent/proc/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
 	var/datum/station_alert/alert_control = ai.alert_control
@@ -1514,6 +1523,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = list("door_ref"),
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),
+		"toggle_camera_light" = list(),
 	)
 	var/list/fields = required_fields[action_type]
 	if(!islist(fields) || length(action) != length(fields) + 1)

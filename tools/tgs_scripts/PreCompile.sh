@@ -86,7 +86,7 @@ cd "$original_dir"
 
 if [ ! -f "$1/libdreamluau.so" ]; then
     echo "Fetching dreamluau..."
-	wget -nv -O "$1/libdreamluau.so" "https://github.com/tgstation/dreamluau/releases/download/0.3.0/libdreamluau.so"
+	curl -L -o "$1/libdreamluau.so" "https://github.com/tgstation/dreamluau/releases/download/0.3.0/libdreamluau.so"
 fi
 
 # compile tgui

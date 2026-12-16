@@ -1246,6 +1246,45 @@
 	))
 	TEST_ASSERT_EQUAL(invalid_target[1]["reason"], "invalid_ref", "Door actions must reject non-airlock targets")
 
+/datum/unit_test/ai_agent_toggle_camera_light
+
+/datum/unit_test/ai_agent_toggle_camera_light/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/test_tick/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/test_tick)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "toggle-camera-light"
+
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "The test AI must start with its camera lights off")
+	var/list/on_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT(on_result[1]["ok"], "A valid camera light action must toggle the lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, TRUE, "The first camera light action must switch the lights on")
+
+	var/list/cooldown_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick camera light action must be rejected")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, TRUE, "A cooldown-rejected camera light action must not flip the lights")
+
+	controller.action_cooldowns = list()
+	var/list/off_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT(off_result[1]["ok"], "A camera light action after cooldown must toggle the lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "The second camera light action must switch the lights back off")
+
+	controller.action_cooldowns = list()
+	var/old_stat = ai.stat
+	ai.stat = DEAD
+	var/list/dead_result = controller.handle_agent_toggle_camera_light(list("type" = "toggle_camera_light"), 0)
+	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle camera lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "A dead AI's camera light action must not flip the lights")
+	ai.stat = old_stat
+	TEST_ASSERT(!controller.action_on_cooldown("toggle_camera_light", null), "A failed camera light action must not start a cooldown")
+
 /datum/unit_test/ai_agent_communication_reason_serialization
 
 /datum/unit_test/ai_agent_communication_reason_serialization/Run()

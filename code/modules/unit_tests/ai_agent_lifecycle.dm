@@ -1285,6 +1285,51 @@
 	ai.stat = old_stat
 	TEST_ASSERT(!controller.action_on_cooldown("toggle_camera_light", null), "A failed camera light action must not start a cooldown")
 
+/datum/unit_test/ai_agent_toggle_sensors
+
+/datum/unit_test/ai_agent_toggle_sensors/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/test_tick/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/test_tick)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "toggle-sensors"
+
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The test AI must start with its sensor augmentation on")
+	var/list/off_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT(off_result[1]["ok"], "A valid sensor action must toggle the sensors off")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The first sensor action must switch the sensors off")
+
+	var/list/cooldown_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick sensor action must be rejected")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A cooldown-rejected sensor action must not flip the sensors")
+
+	controller.action_cooldowns = list()
+	var/list/on_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT(on_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The second sensor action must switch the sensors back on")
+
+	controller.action_cooldowns = list()
+	ai.incapacitated = TRUE
+	var/list/incap_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
+	TEST_ASSERT_EQUAL(incap_result["reason"], "failed", "An incapacitated AI must not toggle its sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "An incapacitated AI's sensor action must not flip the sensors")
+	ai.incapacitated = FALSE
+
+	var/old_stat = ai.stat
+	ai.stat = DEAD
+	var/list/dead_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
+	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A dead AI's sensor action must not flip the sensors")
+	ai.stat = old_stat
+	TEST_ASSERT(!controller.action_on_cooldown("toggle_sensors", null), "A failed sensor action must not start a cooldown")
+
 /datum/unit_test/ai_agent_communication_reason_serialization
 
 /datum/unit_test/ai_agent_communication_reason_serialization/Run()

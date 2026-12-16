@@ -1276,6 +1276,7 @@
 	TEST_ASSERT(off_result[1]["ok"], "A camera light action after cooldown must toggle the lights")
 	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "The second camera light action must switch the lights back off")
 
+	controller.action_cooldowns = list()
 	var/old_stat = ai.stat
 	ai.stat = DEAD
 	var/list/dead_result = controller.handle_agent_toggle_camera_light(list("type" = "toggle_camera_light"), 0)

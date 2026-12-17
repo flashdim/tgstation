@@ -1306,7 +1306,7 @@
 		list("type" = "toggle_sensors"),
 	))
 	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick sensor action must be rejected")
-	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A cooldown-rejected sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A cooldown-rejected sensor action must not flip the sensors")
 
 	controller.action_cooldowns = list()
 	var/list/off_result = controller.handle_tick_actions(list(

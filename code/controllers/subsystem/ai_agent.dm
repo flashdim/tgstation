@@ -3,6 +3,11 @@
 #define AI_AGENT_SNAPSHOT_TEXT_LIMIT 128
 #define AI_AGENT_MAX_ACTIONS 3
 #define AI_AGENT_MAX_ACTION_RESULTS 3
+#define AI_AGENT_MAX_CREW_MONITOR_ENTRIES 100
+#define AI_AGENT_CREW_MONITOR_TEXT_LIMIT 24
+#define AI_AGENT_ALERT_TEXT_LIMIT 32
+#define AI_AGENT_MAX_ALERT_ENTRIES 20
+#define AI_AGENT_MAX_ALERT_CAMERAS 5
 #define AI_AGENT_ACTION_COOLDOWN (1 SECONDS)
 #define AI_AGENT_DOOR_ACTION_COOLDOWN (5 SECONDS)
 #define AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN (1 SECONDS)
@@ -252,11 +257,17 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return null
 	var/static/regex/id_format = regex(@"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 	var/static/list/vocabularies = list(
-		"tone" = list("calm", "warm", "measured", "curious", "upbeat", "steady", "thoughtful", "wry"),
-		"formality" = list("formal", "casual", "neutral"),
-		"verbosity" = list("concise", "balanced"),
-		"humor" = list("none", "light", "dry"),
-		"quirk" = list("plain-spoken", "encouraging", "observant", "inquisitive", "supportive", "practical", "reflective", "understated"),
+		"tone" = list(
+			"calm", "warm", "measured", "curious", "upbeat", "steady", "thoughtful", "wry",
+			"pensive", "nihilistic",
+		),
+		"formality" = list("formal", "casual", "neutral", "familial", "medieval"),
+		"verbosity" = list("concise", "balanced", "meandering"),
+		"humor" = list("none", "light", "dry", "punny", "innuendo", "sarcastic", "dark"),
+		"quirk" = list(
+			"plain-spoken", "encouraging", "observant", "inquisitive", "supportive", "practical",
+			"reflective", "understated", "caring", "flatterer", "introspective",
+		),
 	)
 	var/list/ids = list()
 	for(var/index in 1 to length(presets))
@@ -650,6 +661,29 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	)
 	if(istext(job))
 		entity["job"] = job
+
+	// Sensor overlay fields: only when sensors are active and target is a crew member.
+	if(eye.ai?.sensors_on && istype(target, /mob/living/carbon/human))
+		var/mob/living/carbon/human/human = target
+		// Clamp to [0, 100] since negative health (crit state) would produce negative percentages.
+		entity["health"] = clamp(round((human.health / max(human.maxHealth, 1)) * 100, 0.01), 0, 100)
+		switch(human.stat)
+			if(DEAD)
+				entity["life_status"] = "dead"
+			if(HARD_CRIT)
+				entity["life_status"] = "hard_crit"
+			if(SOFT_CRIT)
+				entity["life_status"] = "soft_crit"
+			if(STABLE)
+				entity["life_status"] = "stable"
+			else
+				// Fallback for any unexpected stat value (e.g., faking death trait without DEAD stat).
+				if(HAS_TRAIT(human, TRAIT_FAKEDEATH))
+					entity["life_status"] = "dead"
+				else
+					entity["life_status"] = "stable"
+		entity["sensors_on"] = TRUE
+
 	entities += list(entity)
 	snapshot_entity_refs[ref] = TRUE
 	return TRUE
@@ -771,11 +805,47 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		var/list/other_fields = action_result.Copy()
 		if(!CONFIG_GET(flag/ai_agent_examine_enabled))
 			other_fields -= "examine_text"
+		var/list/crew_monitor = other_fields["crew_monitor"]
+		other_fields -= "crew_monitor"
+		var/list/alert_list = other_fields["alert_list"]
+		other_fields -= "alert_list"
 		var/success = other_fields["ok"]
 		other_fields -= "ok"
 		var/result_prefix = length(other_fields) ? "[copytext(json_encode(other_fields), 1, -1)]," : "{"
-		encoded_results += "[result_prefix]\"ok\":[success ? "true" : "false"]}"
+		var/crew_monitor_json = islist(crew_monitor) ? encode_agent_crew_monitor(crew_monitor) : null
+		var/crew_monitor_field = istext(crew_monitor_json) ? "\"crew_monitor\":[crew_monitor_json]," : ""
+		var/alert_list_json = islist(alert_list) ? encode_agent_alert_list(alert_list) : null
+		var/alert_list_field = istext(alert_list_json) ? "\"alert_list\":[alert_list_json]," : ""
+		encoded_results += "[result_prefix][crew_monitor_field][alert_list_field]\"ok\":[success ? "true" : "false"]}"
 	return "\[[jointext(encoded_results, ",")]]"
+
+/// Encode nested sensor integrity flags as JSON booleans rather than DM numbers.
+/datum/controller/subsystem/ai_agent/proc/encode_agent_crew_monitor(list/crew_monitor)
+	var/list/crew = crew_monitor["crew"]
+	if(!islist(crew))
+		return null
+	var/list/encoded_entries = list()
+	for(var/list/entry as anything in crew)
+		if(!islist(entry) || !isnum(entry["sensor_broken"]))
+			return null
+		var/list/entry_fields = entry.Copy()
+		var/sensor_broken = entry_fields["sensor_broken"]
+		entry_fields -= "sensor_broken"
+		var/entry_prefix = length(entry_fields) ? "[copytext(json_encode(entry_fields), 1, -1)]," : "{"
+		encoded_entries += "[entry_prefix]\"sensor_broken\":[sensor_broken ? "true" : "false"]}"
+	var/encoded_crew = jointext(encoded_entries, ",")
+	return "{\"crew\":\[[encoded_crew]]}"
+
+/// Encode the AI alert list into the JSON format used in tick responses.
+/datum/controller/subsystem/ai_agent/proc/encode_agent_alert_list(list/alert_list)
+	var/list/alarms = alert_list["alarms"]
+	if(!islist(alarms) || !isnum(alert_list["truncated"]))
+		return null
+	var/list/fields = alert_list.Copy()
+	var/truncated = fields["truncated"]
+	fields -= "truncated"
+	var/prefix = length(fields) ? "[copytext(json_encode(fields), 1, -1)]," : "{"
+	return "[prefix]\"truncated\":[truncated ? "true" : "false"]}"
 
 /datum/controller/subsystem/ai_agent/proc/begin_tick()
 	if(IsAdminAdvancedProcCall() || in_flight_request || !can_send_tick())
@@ -942,6 +1012,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"say_radio" = "handle_agent_say_radio",
 		"ai_announcement" = "handle_agent_announcement",
 		"state_laws" = "handle_agent_state_laws",
+		"crew_manifest" = "handle_agent_crew_manifest",
+		"crew_monitor" = "handle_agent_crew_monitor",
+		"alert_list" = "handle_agent_alert_list",
 		"pda_message" = "handle_agent_pda_message",
 		"jump_to_camera" = "handle_agent_jump_to_camera",
 		"track_mob" = "handle_agent_track_mob",
@@ -949,6 +1022,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = "handle_agent_toggle_door_open",
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
+		"toggle_camera_light" = "handle_agent_toggle_camera_light",
+		"toggle_sensors" = "handle_agent_toggle_sensors",
 	)
 	return action_handlers[action_type]
 
@@ -1108,6 +1183,248 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	ai.statelaws()
 	return agent_action_result("state_laws", action_index, TRUE)
 
+/// Return the same data used by the in-game CrewManifest UI to an authorized AI.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_crew_manifest(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("crew_manifest", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("crew_manifest", action_index, FALSE, "disabled")
+	var/list/manifest_data = get_agent_crew_manifest()
+	if(!islist(manifest_data))
+		return agent_action_result("crew_manifest", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("crew_manifest", action_index, TRUE)
+	result["crew_manifest"] = manifest_data
+	return result
+
+/// Return the sensor-limited data used by the in-game AI Crew Monitor to an authorized, clientless AI.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_crew_monitor(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("crew_monitor", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("crew_monitor", action_index, FALSE, "disabled")
+	if(ai.incapacitated || ai.control_disabled)
+		return agent_action_result("crew_monitor", action_index, FALSE, "failed")
+	var/list/monitor_data = get_agent_crew_monitor(ai)
+	if(!islist(monitor_data))
+		return agent_action_result("crew_monitor", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("crew_monitor", action_index, TRUE)
+	result["crew_monitor"] = monitor_data
+	return result
+
+/// Read the same cached sensor rows served to the AI's Crew Monitor UI, excluding UI-only icons.
+/datum/controller/subsystem/ai_agent/proc/get_agent_crew_monitor(mob/living/silicon/ai/agent_controlled/ai)
+	var/turf/ai_turf = get_turf(ai)
+	if(!ai_turf || QDELETED(GLOB.crewmonitor))
+		return null
+	var/list/ui_entries = GLOB.crewmonitor.update_data(ai_turf.z)
+	if(!islist(ui_entries))
+		return null
+	return serialize_agent_crew_monitor(ui_entries)
+
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_crew_monitor(list/ui_entries)
+	var/list/crew = list()
+	for(var/list/ui_entry as anything in ui_entries)
+		if(length(crew) >= AI_AGENT_MAX_CREW_MONITOR_ENTRIES)
+			break
+		if(!islist(ui_entry))
+			continue
+		var/ref = ui_entry["ref"]
+		if(!istext(ref) || !length(ref) || length(ref) > 64)
+			continue
+		var/mob/living/carbon/human/sensor_subject = locate(ref)
+		if(QDELETED(sensor_subject) || REF(sensor_subject) != ref)
+			continue
+		var/obj/item/clothing/under/uniform = sensor_subject.w_uniform
+		if(!istype(uniform) || uniform.has_sensor == NO_SENSORS || uniform.sensor_mode <= SENSOR_OFF)
+			continue
+
+		var/name = sanitize_crew_monitor_text(ui_entry["name"])
+		if(!length(name))
+			name = "Unknown"
+		var/sensor_broken = uniform.has_sensor == BROKEN_SENSORS
+		var/list/entry = list(
+			"ref" = ref,
+			"name" = name,
+			"sensor_broken" = sensor_broken,
+		)
+		var/assignment = sanitize_crew_monitor_text(ui_entry["assignment"])
+		if(istext(assignment))
+			entry["assignment"] = assignment
+		var/status
+		if(isnum(ui_entry["life_status"]))
+			switch(ui_entry["life_status"])
+				if(STABLE)
+					status = "stable"
+				if(SOFT_CRIT)
+					status = "soft_crit"
+				if(HARD_CRIT)
+					status = "hard_crit"
+				if(DEAD)
+					status = "dead"
+		if(istext(status))
+			entry["life_status"] = status
+		for(var/reading in list("health", "oxydam", "toxdam", "burndam", "brutedam", "z_pos", "x_pos", "y_pos"))
+			if(isnum(ui_entry[reading]))
+				entry[reading] = ui_entry[reading]
+		var/area = sanitize_crew_monitor_text(ui_entry["area"])
+		if(istext(area))
+			entry["area"] = area
+		crew += list(entry)
+	return list("crew" = crew)
+
+/// Return the AI alert list including alarm trigger/clear and linked cameras.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_alert_list(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("alert_list", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("alert_list", action_index, FALSE, "disabled")
+	if(ai.incapacitated || ai.control_disabled)
+		return agent_action_result("alert_list", action_index, FALSE, "failed")
+	var/list/alerts = get_agent_alert_list(ai)
+	if(!islist(alerts))
+		return agent_action_result("alert_list", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("alert_list", action_index, TRUE)
+	result["alert_list"] = alerts
+	return result
+
+/// Toggle the AI's camera lights for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_camera_light(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "dead")
+	var/old_state = ai.camera_light_on
+	ai.toggle_camera_light()
+	// The upstream proc has side effects (chat messages, camera light changes).
+	// Only report success if the state actually changed; a no-op must not start a cooldown.
+	if(ai.camera_light_on == old_state)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "failed")
+	return agent_action_result("toggle_camera_light", action_index, TRUE)
+
+/// Toggle the AI's sensor augmentation HUDs for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_sensors(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "dead")
+	var/old_state = ai.sensors_on
+	ai.toggle_sensors()
+	// The upstream proc has side effects (chat messages, HUD trait changes) and no-ops
+	// when incapacitated. Only report success if the state actually changed; a no-op
+	// must not start a cooldown.
+	if(ai.sensors_on == old_state)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "failed")
+	return agent_action_result("toggle_sensors", action_index, TRUE)
+
+/// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.
+/datum/controller/subsystem/ai_agent/proc/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
+	var/datum/station_alert/alert_control = ai.alert_control
+	if(QDELETED(alert_control) || QDELETED(alert_control.listener))
+		return null
+	var/list/alarms = alert_control.listener.alarms
+	return serialize_agent_alert_list(alarms)
+
+/// Serialize the alarm_listener's raw alarms data into agent-safe JSON-able entries.
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_alert_list(list/alarms)
+	var/list/alert_categories = list()
+	var/truncated = FALSE
+	var/active_alert_count = 0
+	for(var/alarm_type in list(ALARM_ATMOS, ALARM_FIRE, ALARM_POWER, ALARM_CAMERA, ALARM_BURGLAR, ALARM_MOTION))
+		var/list/areas_for_type = islist(alarms) ? alarms[alarm_type] : null
+		var/list/category_alerts = list()
+		if(islist(areas_for_type))
+			for(var/area_name in areas_for_type)
+				if(active_alert_count >= AI_AGENT_MAX_ALERT_ENTRIES)
+					truncated = TRUE
+					break
+				var/list/alarm_data = areas_for_type[area_name]
+				if(!islist(alarm_data) || length(alarm_data) < 3 || !islist(alarm_data[3]))
+					continue
+				var/area/source_area = alarm_data[1]
+				if(QDELETED(source_area))
+					continue
+				var/list/linked_cameras = alarm_data[2]
+				var/list/sources = alarm_data[3]
+				var/source_count = length(sources)
+				if(source_count < 1)
+					continue
+				var/list/cameras = list()
+				if(islist(linked_cameras))
+					for(var/obj/machinery/camera/camera as anything in linked_cameras)
+						if(QDELETED(camera))
+							continue
+						if(length(cameras) >= AI_AGENT_MAX_ALERT_CAMERAS)
+							truncated = TRUE
+							break
+						var/clean_camera_name = sanitize_alert_text(camera.c_tag)
+						if(!length(clean_camera_name))
+							clean_camera_name = "Unknown"
+						cameras += list(list(
+							"ref" = REF(camera),
+							"name" = clean_camera_name,
+						))
+				var/clean_area_name = sanitize_alert_text(get_area_name(source_area, TRUE))
+				category_alerts += list(list(
+					"area" = length(clean_area_name) ? clean_area_name : "Unknown",
+					"sources" = source_count,
+					"cameras" = cameras,
+				))
+				active_alert_count++
+		alert_categories += list(list(
+			"name" = alarm_type,
+			"alerts" = category_alerts,
+		))
+	return list("alarms" = alert_categories, "truncated" = truncated)
+
+/// Sanitize alert-related text (area names, camera labels) for agent safety.
+/datum/controller/subsystem/ai_agent/proc/sanitize_alert_text(text)
+	if(!istext(text))
+		return null
+	text = STRIP_HTML_FULL(html_decode(text), AI_AGENT_ALERT_TEXT_LIMIT)
+	var/character_count = length_char(text)
+	while(length(text) > 128 && character_count > 0)
+		character_count--
+		text = copytext_char(text, 1, character_count + 1)
+	return text
+
+/// Bound player-controlled labels and keep multibyte text safe for the request byte limit.
+/datum/controller/subsystem/ai_agent/proc/sanitize_crew_monitor_text(text)
+	if(!istext(text))
+		return null
+	text = STRIP_HTML_FULL(html_decode(text), AI_AGENT_CREW_MONITOR_TEXT_LIMIT)
+	var/character_count = length_char(text)
+	while(length(text) > 64 && character_count > 0)
+		character_count--
+		text = copytext_char(text, 1, character_count + 1)
+	return text
+
+#undef AI_AGENT_MAX_CREW_MONITOR_ENTRIES
+#undef AI_AGENT_CREW_MONITOR_TEXT_LIMIT
+
+/// Preserve each visible crew member's name/job association while dropping UI-only grouping.
+/datum/controller/subsystem/ai_agent/proc/get_agent_crew_manifest()
+	var/list/ui_data = GLOB.manifest.ui_data(agent_ai)
+	var/list/departments = ui_data["manifest"]
+	if(!islist(departments))
+		return null
+	var/list/crew = list()
+	var/list/seen_crew = list()
+	for(var/department in departments)
+		var/list/department_crew = departments[department]
+		for(var/list/member as anything in department_crew)
+			if(!istext(member["name"]) || !istext(member["rank"]))
+				continue
+			var/member_key = json_encode(list(member["name"], member["rank"]))
+			if(seen_crew[member_key])
+				continue
+			seen_crew[member_key] = TRUE
+			crew += list(list(
+				"name" = member["name"],
+				"job" = member["rank"],
+			))
+	return list("crew" = crew)
+
 /datum/controller/subsystem/ai_agent/proc/agent_state_laws_unavailable_reason(mob/living/silicon/ai/agent_controlled/ai)
 	if(ai.incapacitated || ai.control_disabled || IS_UNCONSCIOUS(ai) || QDELETED(ai.laws) || !ai.can_speak())
 		return "failed"
@@ -1239,6 +1556,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"say_radio" = list("channel", "message"),
 		"ai_announcement" = list("message"),
 		"state_laws" = list(),
+		"crew_manifest" = list(),
+		"crew_monitor" = list(),
+		"alert_list" = list(),
 		"pda_message" = list("target_ref", "message"),
 		"jump_to_camera" = list("target_ref"),
 		"track_mob" = list("mob_ref"),
@@ -1246,6 +1566,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = list("door_ref"),
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),
+		"toggle_camera_light" = list(),
+		"toggle_sensors" = list(),
 	)
 	var/list/fields = required_fields[action_type]
 	if(!islist(fields) || length(action) != length(fields) + 1)
@@ -1402,4 +1724,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_ACTION_COOLDOWN
 #undef AI_AGENT_DOOR_ACTION_COOLDOWN
 #undef AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN
+#undef AI_AGENT_ALERT_TEXT_LIMIT
+#undef AI_AGENT_MAX_ALERT_ENTRIES
+#undef AI_AGENT_MAX_ALERT_CAMERAS
 #undef AI_AGENT_ANNOUNCEMENT_COOLDOWN

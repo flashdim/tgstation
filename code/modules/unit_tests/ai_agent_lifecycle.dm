@@ -239,6 +239,23 @@
 	// Avoid replacing the live SSai_agent singleton.
 	return
 
+/datum/controller/subsystem/ai_agent/test_reset/crew_monitor
+	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/crew_monitor
+	var/list/test_monitor_data
+
+/datum/controller/subsystem/ai_agent/test_reset/crew_monitor/get_agent_crew_monitor(mob/living/silicon/ai/agent_controlled/ai)
+	return test_monitor_data
+
+/datum/controller/subsystem/ai_agent/test_reset/alert_list
+	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/alert_list
+	var/list/test_alerts
+	var/list/alerts_override
+
+/datum/controller/subsystem/ai_agent/test_reset/alert_list/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
+	if(islist(alerts_override))
+		return alerts_override
+	return test_alerts
+
 /datum/controller/subsystem/ai_agent/test_reset/report_failure(message)
 	failures++
 
@@ -353,9 +370,10 @@
 	var/datum/controller/subsystem/ai_agent/test_reset/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset)
 	TEST_ASSERT(controller.load_personality_presets(), "The shipped presets must be valid: [controller.personality_preset_error]")
 	var/list/presets = controller.personality_presets
-	TEST_ASSERT_EQUAL(length(presets), 8, "The default pool must contain the eight service profiles")
+	TEST_ASSERT_EQUAL(length(presets), 9, "The default pool must contain all nine shipped profiles")
 	TEST_ASSERT_EQUAL(presets[1]["id"], "calm-advisor", "Default profile order must be preserved")
 	TEST_ASSERT_EQUAL(presets[8]["id"], "wry-companion", "Default profile order must be preserved")
+	TEST_ASSERT_EQUAL(presets[9]["id"], "emo-kid", "Default profile order must be preserved")
 	TEST_ASSERT_NULL(controller.parse_personality_presets(""), "Empty file must be rejected")
 	TEST_ASSERT_NULL(controller.parse_personality_presets(json_encode(list())), "Empty list must be rejected")
 	TEST_ASSERT_NULL(controller.parse_personality_presets(json_encode(list("x" = 1))), "An object is not a preset array")
@@ -1228,6 +1246,180 @@
 	))
 	TEST_ASSERT_EQUAL(invalid_target[1]["reason"], "invalid_ref", "Door actions must reject non-airlock targets")
 
+/datum/unit_test/ai_agent_toggle_camera_light
+
+/datum/unit_test/ai_agent_toggle_camera_light/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/test_tick/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/test_tick)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "toggle-camera-light"
+
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "The test AI must start with its camera lights off")
+	var/list/on_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT(on_result[1]["ok"], "A valid camera light action must toggle the lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, TRUE, "The first camera light action must switch the lights on")
+
+	var/list/cooldown_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick camera light action must be rejected")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, TRUE, "A cooldown-rejected camera light action must not flip the lights")
+
+	controller.action_cooldowns = list()
+	var/list/off_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_camera_light"),
+	))
+	TEST_ASSERT(off_result[1]["ok"], "A camera light action after cooldown must toggle the lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "The second camera light action must switch the lights back off")
+
+	controller.action_cooldowns = list()
+	var/old_stat = ai.stat
+	ai.stat = DEAD
+	var/list/dead_result = controller.handle_agent_toggle_camera_light(list("type" = "toggle_camera_light"), 0)
+	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle camera lights")
+	TEST_ASSERT_EQUAL(ai.camera_light_on, FALSE, "A dead AI's camera light action must not flip the lights")
+	ai.stat = old_stat
+	TEST_ASSERT(!controller.action_on_cooldown("toggle_camera_light", null), "A failed camera light action must not start a cooldown")
+
+/datum/unit_test/ai_agent_toggle_sensors
+
+/datum/unit_test/ai_agent_toggle_sensors/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/test_tick/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/test_tick)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "toggle-sensors"
+
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The test AI must start with its sensor augmentation off")
+	var/list/on_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT(on_result[1]["ok"], "A valid sensor action must toggle the sensors on")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The first sensor action must switch the sensors on")
+
+	var/list/cooldown_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick sensor action must be rejected")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A cooldown-rejected sensor action must not flip the sensors")
+
+	controller.action_cooldowns = list()
+	var/list/off_result = controller.handle_tick_actions(list(
+		list("type" = "toggle_sensors"),
+	))
+	TEST_ASSERT(off_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The second sensor action must switch the sensors off")
+
+	controller.action_cooldowns = list()
+	ai.incapacitated = TRUE
+	var/list/incap_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
+	TEST_ASSERT_EQUAL(incap_result["reason"], "failed", "An incapacitated AI must not toggle its sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "An incapacitated AI's sensor action must not flip the sensors")
+	ai.incapacitated = FALSE
+
+	var/old_stat = ai.stat
+	ai.stat = DEAD
+	var/list/dead_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
+	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A dead AI's sensor action must not flip the sensors")
+	ai.stat = old_stat
+	TEST_ASSERT(!controller.action_on_cooldown("toggle_sensors", null), "A failed sensor action must not start a cooldown")
+
+/datum/unit_test/ai_agent_snapshot_sensor_overlay
+
+/datum/unit_test/ai_agent_snapshot_sensor_overlay/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	// The crew scan covers only the camera's visible turfs, so the scan
+	// range must include the turfs the test crew stand on.
+	var/turf/crit_turf = get_step(run_loc_floor_bottom_left, NORTH)
+	var/turf/dead_turf = get_step(run_loc_floor_bottom_left, EAST)
+	controller.test_eye_visible_turfs = list(run_loc_floor_bottom_left, crit_turf, dead_turf)
+	// Agent AIs start with sensors off; enable them for this test.
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "Test AI must start with sensors off")
+	ai.toggle_sensors()
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "toggle_sensors must switch the sensors on")
+
+	// Place a healthy crew member at the same turf as the camera.
+	var/mob/living/carbon/human/healthy_crew = allocate(/mob/living/carbon/human/consistent, run_loc_floor_bottom_left)
+	healthy_crew.mind = allocate(/datum/mind)
+	healthy_crew.health = healthy_crew.maxHealth
+	healthy_crew.stat = STABLE
+
+	// Place a crit crew member one step north (within camera scan range).
+	var/mob/living/carbon/human/crit_crew = allocate(/mob/living/carbon/human/consistent, crit_turf)
+	crit_crew.mind = allocate(/datum/mind)
+	crit_crew.health = crit_crew.crit_threshold / 2 // Positive health but in soft_crit state
+	crit_crew.stat = SOFT_CRIT
+
+	// Place a dead crew member one step east (within camera scan range).
+	var/mob/living/carbon/human/dead_crew = allocate(/mob/living/carbon/human/consistent, dead_turf)
+	dead_crew.mind = allocate(/datum/mind)
+	dead_crew.stat = DEAD
+
+	// Build snapshot with sensors ON.
+	var/list/snapshot = controller.build_tick_snapshot()
+	TEST_ASSERT_NOTNULL(snapshot, "Snapshot must be present when sensors are on")
+	var/list/entities = snapshot["entities"]
+
+	// Verify healthy crew has sensor overlay fields.
+	var/healthy_ref = REF(healthy_crew)
+	var/list/healthy_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == healthy_ref)
+			healthy_entity = entity
+	TEST_ASSERT_NOTNULL(healthy_entity, "Healthy crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(healthy_entity["health"], 100, "Healthy crew health must be 100")
+	TEST_ASSERT_EQUAL(healthy_entity["life_status"], "stable", "Healthy crew life_status must be stable")
+	TEST_ASSERT_EQUAL(healthy_entity["sensors_on"], TRUE, "sensors_on must be true when sensors are active")
+
+	// Verify crit crew has sensor overlay fields.
+	var/crit_ref = REF(crit_crew)
+	var/list/crit_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == crit_ref)
+			crit_entity = entity
+	TEST_ASSERT_NOTNULL(crit_entity, "Crit crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(crit_entity["life_status"], "soft_crit", "Soft crit crew life_status must be soft_crit")
+
+	// Verify dead crew has sensor overlay fields.
+	var/dead_ref = REF(dead_crew)
+	var/list/dead_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == dead_ref)
+			dead_entity = entity
+	TEST_ASSERT_NOTNULL(dead_entity, "Dead crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(dead_entity["life_status"], "dead", "Dead crew life_status must be dead")
+
+	// Verify non-crew entities (airlock) do NOT have sensor fields.
+	var/list/airlock_entity
+	for(var/list/entity as anything in entities)
+		if(entity["kind"] == "airlock")
+			airlock_entity = entity
+			break
+	if(airlock_entity)
+		TEST_ASSERT(!("health" in airlock_entity), "Airlock must not have health field")
+		TEST_ASSERT(!("life_status" in airlock_entity), "Airlock must not have life_status field")
+		TEST_ASSERT(!("sensors_on" in airlock_entity), "Airlock must not have sensors_on field")
+
+	// Toggle sensors OFF and verify fields are absent.
+	ai.sensors_on = FALSE
+	var/list/snapshot_off = controller.build_tick_snapshot()
+	TEST_ASSERT_NOTNULL(snapshot_off, "Snapshot must still be present when sensors are off")
+	for(var/list/entity as anything in snapshot_off["entities"])
+		if(entity["kind"] == "crew")
+			TEST_ASSERT(!("health" in entity), "Crew must not have health field when sensors are off")
+			TEST_ASSERT(!("life_status" in entity), "Crew must not have life_status field when sensors are off")
+			TEST_ASSERT(!("sensors_on" in entity), "Crew must not have sensors_on field when sensors are off")
+
 /datum/unit_test/ai_agent_communication_reason_serialization
 
 /datum/unit_test/ai_agent_communication_reason_serialization/Run()
@@ -1650,6 +1842,202 @@
 	TEST_ASSERT(!normal["shunted"], "Unshunted AI must report unshunted")
 	TEST_ASSERT(shunted["shunted"], "Shunted AI must report shunted")
 	TEST_ASSERT_NULL(controller.serialize_status(null), "Missing AI status must fail closed")
+
+/datum/unit_test/ai_agent_crew_monitor
+
+/datum/unit_test/ai_agent_crew_monitor/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/crew_monitor/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/crew_monitor)
+	controller.agent_ai = ai
+	controller.test_monitor_data = list("crew" = list(
+		list("ref" = "[REF(ai)]", "name" = "Ada", "sensor_broken" = FALSE),
+	))
+	TEST_ASSERT_NULL(ai.client, "Crew monitor action must support the clientless agent")
+	TEST_ASSERT_NULL(ai.key, "Crew monitor action must not require a key")
+	TEST_ASSERT_EQUAL(controller.get_action_handler("crew_monitor"), "handle_agent_crew_monitor", "Crew monitor must be in the action allowlist")
+	TEST_ASSERT(controller.valid_action_args(list("type" = "crew_monitor"), "crew_monitor"), "Crew monitor accepts no arguments")
+	TEST_ASSERT(!controller.valid_action_args(list("type" = "crew_monitor", "extra" = TRUE), "crew_monitor"), "Crew monitor rejects extra arguments")
+	var/list/success = controller.handle_agent_crew_monitor(list("type" = "crew_monitor"), 0)
+	TEST_ASSERT(success["ok"], "A live clientless agent should receive the monitor snapshot")
+	TEST_ASSERT_EQUAL(json_encode(success["crew_monitor"]), json_encode(controller.test_monitor_data), "The result must preserve the sensor snapshot")
+	var/encoded_result = controller.encode_action_results(list(success))
+	TEST_ASSERT(findtext(encoded_result, "\"sensor_broken\":false"), "Nested sensor status must encode as a JSON boolean")
+	var/list/decoded_results = json_decode(encoded_result)
+	TEST_ASSERT(!decoded_results[1]["crew_monitor"]["crew"][1]["sensor_broken"], "Encoded monitor results must retain a crew array and JSON boolean")
+
+	ai.control_disabled = TRUE
+	TEST_ASSERT_EQUAL(controller.handle_agent_crew_monitor(list("type" = "crew_monitor"), 0)["reason"], "failed", "Disabled controls must prevent monitor use")
+	ai.control_disabled = FALSE
+	ai.is_agent_controlled = FALSE
+	TEST_ASSERT_EQUAL(controller.handle_agent_crew_monitor(list("type" = "crew_monitor"), 0)["reason"], "disabled", "Human ownership must prevent agent monitor access")
+	ai.is_agent_controlled = TRUE
+	ai.stat = DEAD
+	TEST_ASSERT_EQUAL(controller.handle_agent_crew_monitor(list("type" = "crew_monitor"), 0)["reason"], "dead", "Dead AIs must not read the crew monitor")
+	var/list/invalid_refs = controller.serialize_agent_crew_monitor(list(list("ref" = "not-a-ref")))
+	TEST_ASSERT_EQUAL(length(invalid_refs["crew"]), 0, "Invalid or stale refs must be omitted")
+
+/datum/unit_test/ai_agent_crew_monitor_serialization
+
+/datum/unit_test/ai_agent_crew_monitor_serialization/Run()
+	var/datum/controller/subsystem/ai_agent/test_reset/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset)
+	var/mob/living/carbon/human/consistent/crew = allocate(/mob/living/carbon/human/consistent, run_loc_floor_bottom_left)
+	var/obj/item/clothing/under/sensor_test/uniform = allocate(/obj/item/clothing/under/sensor_test)
+	crew.equip_to_slot_or_del(uniform, ITEM_SLOT_ICLOTHING)
+	uniform.set_sensor_mode(SENSOR_COORDS)
+	var/list/ui_entry = list(
+		"ref" = REF(crew),
+		"name" = "<b>Ada & Crew</b>",
+		"assignment" = "Chief Engineer",
+		"life_status" = HARD_CRIT,
+		"health" = -20,
+		"oxydam" = 10,
+		"toxdam" = 11,
+		"burndam" = 12,
+		"brutedam" = 13,
+		"area" = "Engineering",
+		"z_pos" = crew.z,
+		"x_pos" = 49.5,
+		"y_pos" = 75,
+		"sechud_icon" = repeat_string(10000, "x"),
+		"ijob" = 11,
+	)
+	var/list/monitor = controller.serialize_agent_crew_monitor(list(ui_entry))
+	var/list/entry = monitor["crew"][1]
+	TEST_ASSERT_EQUAL(length(monitor["crew"]), 1, "A valid suit-sensor row must be included")
+	TEST_ASSERT_EQUAL(entry["name"], "Ada & Crew", "Crew names must be stripped of markup")
+	TEST_ASSERT_EQUAL(entry["life_status"], "hard_crit", "Game status codes must map to protocol labels")
+	TEST_ASSERT_EQUAL(entry["assignment"], "Chief Engineer", "The UI job assignment must be retained")
+	TEST_ASSERT_EQUAL(entry["x_pos"], 49.5, "Coordinates must be retained")
+	TEST_ASSERT(!("sechud_icon" in entry) && !("ijob" in entry), "UI-only icons and sort keys must not be sent")
+	TEST_ASSERT(!entry["sensor_broken"], "Working sensors must be marked reliable")
+	var/list/many_ui_entries = list()
+	for(var/index in 1 to 101)
+		many_ui_entries += list(ui_entry)
+	monitor = controller.serialize_agent_crew_monitor(many_ui_entries)
+	TEST_ASSERT_EQUAL(length(monitor["crew"]), 100, "Crew monitor results must cap at the protocol entry limit")
+
+	uniform.set_has_sensor(BROKEN_SENSORS)
+	monitor = controller.serialize_agent_crew_monitor(list(ui_entry))
+	TEST_ASSERT(monitor["crew"][1]["sensor_broken"], "Broken sensors must be marked despite cached UI readings")
+	var/list/invalid_rows = controller.serialize_agent_crew_monitor(list(
+		ui_entry,
+		list("ref" = "not-a-ref", "name" = "Unknown"),
+	))
+	TEST_ASSERT_EQUAL(length(invalid_rows["crew"]), 1, "Stale monitor refs must be dropped")
+
+/datum/unit_test/ai_agent_alert_list
+
+/datum/unit_test/ai_agent_alert_list/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/alert_list/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/alert_list)
+	var/mob/living/silicon/ai/agent_controlled/old_agent_ai = SSai_agent.agent_ai
+	SSai_agent.agent_ai = ai
+	var/area/test_area = get_area(ai)
+	var/obj/machinery/camera/test_camera = allocate(/obj/machinery/camera, run_loc_floor_bottom_left)
+	test_camera.c_tag = "Camera Beta"
+	SEND_SIGNAL(ai.alert_control.listener, COMSIG_ALARM_LISTENER_TRIGGERED, ALARM_FIRE, test_area)
+	TEST_ASSERT_EQUAL(length(ai.pending_events), 1, "Alarm trigger should enqueue an agent alert event")
+	var/list/triggered_event = ai.pending_events[1]
+	TEST_ASSERT_EQUAL(triggered_event["type"], "alert", "Alarm changes should use the alert event type")
+	TEST_ASSERT_EQUAL(triggered_event["alarm_state"], "triggered", "Alarm triggers should include structured state")
+	TEST_ASSERT_EQUAL(triggered_event["alarm_type"], "Fire", "Alarm triggers should use the protocol category")
+	TEST_ASSERT_EQUAL(triggered_event["area"], get_area_name(test_area, TRUE), "Alarm triggers should include the visible area name")
+	SEND_SIGNAL(ai.alert_control.listener, COMSIG_ALARM_LISTENER_CLEARED, ALARM_FIRE, test_area)
+	TEST_ASSERT_EQUAL(length(ai.pending_events), 2, "Alarm clear should enqueue an agent alert event")
+	TEST_ASSERT_EQUAL(ai.pending_events[2]["alarm_state"], "cleared", "Alarm clears should include structured state")
+	SSai_agent.agent_ai = old_agent_ai
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.test_alerts = list(
+		"alarms" = list(
+			list("name" = "Fire", "alerts" = list(
+				list(
+					"area" = "Test Chamber",
+					"sources" = 1,
+					"cameras" = list(list("ref" = "[0x1234]", "name" = "Camera Alpha")),
+				),
+			)),
+		),
+		"truncated" = FALSE,
+	)
+	TEST_ASSERT_EQUAL(controller.get_action_handler("alert_list"), "handle_agent_alert_list", "Alert list must be in the action allowlist")
+	TEST_ASSERT(controller.valid_action_args(list("type" = "alert_list"), "alert_list"), "Alert list must accept its no-argument action")
+	TEST_ASSERT(!controller.valid_action_args(list("type" = "alert_list", "extra" = TRUE), "alert_list"), "Alert list must reject unexpected action arguments")
+	var/list/success = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
+	TEST_ASSERT(success["ok"], "A live clientless agent should receive the alert list")
+	var/list/decoded = json_decode(json_encode(success["alert_list"]))
+	var/list/categories = decoded["alarms"]
+	TEST_ASSERT_EQUAL(length(categories), 1, "Mock alert list should contain its Fire category")
+	var/list/fire_alerts = categories[1]["alerts"]
+	TEST_ASSERT_EQUAL(categories[1]["name"], "Fire", "Alert category must match the protocol enum")
+	TEST_ASSERT_EQUAL(length(fire_alerts), 1, "Alert list should contain the test alarm")
+	TEST_ASSERT_EQUAL(fire_alerts[1]["area"], "Test Chamber", "Alert area must match the source alarm")
+	TEST_ASSERT_EQUAL(fire_alerts[1]["sources"], 1, "Alert source count must be serialized")
+	TEST_ASSERT_EQUAL(fire_alerts[1]["cameras"][1]["ref"], "[0x1234]", "Linked camera ref must be exposed")
+	TEST_ASSERT_EQUAL(fire_alerts[1]["cameras"][1]["name"], "Camera Alpha", "Linked camera name must be exposed")
+
+	// Disabled AI must block alerts
+	ai.control_disabled = TRUE
+	var/list/failed = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
+	TEST_ASSERT_EQUAL(failed["reason"], "failed", "Disabled AI controls must block alert_list access")
+	ai.control_disabled = FALSE
+
+	// Human ownership must block alerts
+	ai.is_agent_controlled = FALSE
+	var/list/ownership_fail = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
+	TEST_ASSERT_EQUAL(ownership_fail["reason"], "disabled", "Human ownership must prevent agent alert_list access")
+	ai.is_agent_controlled = TRUE
+
+	// Dead AI must block alerts
+	var/old_stat = ai.stat
+	ai.stat = DEAD
+	var/list/dead_fail = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
+	TEST_ASSERT_EQUAL(dead_fail["reason"], "dead", "Dead AI must not expose alert_list")
+	ai.stat = old_stat
+
+	// Empty alert list must return a valid response
+	controller.test_alerts = list("alarms" = list(), "truncated" = FALSE)
+	var/list/empty_success = controller.handle_agent_alert_list(list("type" = "alert_list"), 0)
+	TEST_ASSERT(empty_success["ok"], "Empty alert list must still return ok")
+	TEST_ASSERT_EQUAL(length(empty_success["alert_list"]["alarms"]), 0, "Empty alert list should contain no categories")
+	controller.alerts_override = null
+
+	// Serialize the alarm listener's actual area/camera/source tuple into the agent contract.
+	var/list/area_alarms = list()
+	area_alarms[test_area.name] = list(test_area, list(test_camera), list(ai))
+	var/list/serialized = controller.serialize_agent_alert_list(list(ALARM_FIRE = area_alarms))
+	var/list/serialized_fire = serialized["alarms"][2]["alerts"][1]
+	TEST_ASSERT_EQUAL(serialized_fire["area"], get_area_name(test_area, TRUE), "Alert serialization should use the visible area name")
+	TEST_ASSERT_EQUAL(serialized_fire["sources"], 1, "Alert serialization should count active alarm sources")
+	TEST_ASSERT_EQUAL(serialized_fire["cameras"][1]["ref"], REF(test_camera), "Alert serialization should retain the camera ref")
+	TEST_ASSERT_EQUAL(serialized_fire["cameras"][1]["name"], "Camera Beta", "Alert serialization should use the camera tag")
+
+	// Encoding must produce valid JSON
+	var/list/alert_list_data = list(
+		"alarms" = list(list("name" = "Power", "alerts" = list(list(
+			"area" = "Engines",
+			"sources" = 1,
+			"cameras" = list(list("ref" = "[0x5678]", "name" = "Camera Gamma")),
+		)))),
+		"truncated" = TRUE,
+	)
+	var/list/action_result = list(
+		"action_index" = 0,
+		"type" = "alert_list",
+		"ok" = TRUE,
+		"alert_list" = alert_list_data,
+	)
+	var/encoded_results = controller.encode_action_results(list(action_result))
+	var/list/decoded_results = json_decode(encoded_results)
+	TEST_ASSERT_EQUAL(length(splittext(encoded_results, "\"alert_list\":")), 2, "Action result JSON must encode alert_list exactly once")
+	TEST_ASSERT(decoded_results[1]["alert_list"]["truncated"], "Encoded truncation flag must be true")
+	TEST_ASSERT_EQUAL(decoded_results[1]["alert_list"]["alarms"][1]["name"], "Power", "Encoded category name must match the protocol")
+	var/list/encoded_alert = decoded_results[1]["alert_list"]["alarms"][1]["alerts"][1]
+	TEST_ASSERT_EQUAL(encoded_alert["sources"], 1, "Encoded alert source count must match")
+	TEST_ASSERT_EQUAL(encoded_alert["cameras"][1]["ref"], "[0x5678]", "Encoded camera ref must be retained")
+	TEST_ASSERT_EQUAL(encoded_alert["cameras"][1]["name"], "Camera Gamma", "Encoded camera name must be retained")
 
 /datum/unit_test/ai_agent_station_name_serialization
 

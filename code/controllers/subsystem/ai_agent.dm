@@ -1000,6 +1000,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
 		"toggle_camera_light" = "handle_agent_toggle_camera_light",
+		"toggle_sensors" = "handle_agent_toggle_sensors",
 	)
 	return action_handlers[action_type]
 
@@ -1279,6 +1280,20 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return agent_action_result("toggle_camera_light", action_index, FALSE, "failed")
 	return agent_action_result("toggle_camera_light", action_index, TRUE)
 
+/// Toggle the AI's sensor augmentation HUDs for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_sensors(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "dead")
+	var/old_state = ai.sensors_on
+	ai.toggle_sensors()
+	// The upstream proc has side effects (chat messages, HUD trait changes) and no-ops
+	// when incapacitated. Only report success if the state actually changed; a no-op
+	// must not start a cooldown.
+	if(ai.sensors_on == old_state)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "failed")
+	return agent_action_result("toggle_sensors", action_index, TRUE)
+
 /// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.
 /datum/controller/subsystem/ai_agent/proc/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
 	var/datum/station_alert/alert_control = ai.alert_control
@@ -1529,6 +1544,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),
 		"toggle_camera_light" = list(),
+		"toggle_sensors" = list(),
 	)
 	var/list/fields = required_fields[action_type]
 	if(!islist(fields) || length(action) != length(fields) + 1)

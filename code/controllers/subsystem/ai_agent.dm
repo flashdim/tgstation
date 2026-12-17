@@ -661,6 +661,29 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	)
 	if(istext(job))
 		entity["job"] = job
+
+	// Sensor overlay fields: only when sensors are active and target is a crew member.
+	if(eye.ai?.sensors_on && istype(target, /mob/living/carbon/human))
+		var/mob/living/carbon/human/human = target
+		// Clamp to [0, 100] since negative health (crit state) would produce negative percentages.
+		entity["health"] = clamp(round((human.health / max(human.maxHealth, 1)) * 100, 0.01), 0, 100)
+		switch(human.stat)
+			if(DEAD)
+				entity["life_status"] = "dead"
+			if(HARD_CRIT)
+				entity["life_status"] = "hard_crit"
+			if(SOFT_CRIT)
+				entity["life_status"] = "soft_crit"
+			if(STABLE)
+				entity["life_status"] = "stable"
+			else
+				// Fallback for any unexpected stat value (e.g., faking death trait without DEAD stat).
+				if(HAS_TRAIT(human, TRAIT_FAKEDEATH))
+					entity["life_status"] = "dead"
+				else
+					entity["life_status"] = "stable"
+		entity["sensors_on"] = TRUE
+
 	entities += list(entity)
 	snapshot_entity_refs[ref] = TRUE
 	return TRUE

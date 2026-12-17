@@ -1338,7 +1338,11 @@
 	var/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot)
 	controller.agent_ai = ai
 	controller.reset_complete = TRUE
-	controller.test_eye_visible_turfs = list(run_loc_floor_bottom_left)
+	// The crew scan covers only the camera's visible turfs, so the scan
+	// range must include the turfs the test crew stand on.
+	var/turf/crit_turf = get_step(run_loc_floor_bottom_left, NORTH)
+	var/turf/dead_turf = get_step(run_loc_floor_bottom_left, EAST)
+	controller.test_eye_visible_turfs = list(run_loc_floor_bottom_left, crit_turf, dead_turf)
 	// Agent AIs start with sensors off; enable them for this test.
 	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "Test AI must start with sensors off")
 	ai.toggle_sensors()
@@ -1351,14 +1355,12 @@
 	healthy_crew.stat = STABLE
 
 	// Place a crit crew member one step north (within camera scan range).
-	var/turf/crit_turf = get_step(run_loc_floor_bottom_left, NORTH)
 	var/mob/living/carbon/human/crit_crew = allocate(/mob/living/carbon/human/consistent, crit_turf)
 	crit_crew.mind = allocate(/datum/mind)
 	crit_crew.health = crit_crew.crit_threshold / 2 // Positive health but in soft_crit state
 	crit_crew.stat = SOFT_CRIT
 
 	// Place a dead crew member one step east (within camera scan range).
-	var/turf/dead_turf = get_step(run_loc_floor_bottom_left, EAST)
 	var/mob/living/carbon/human/dead_crew = allocate(/mob/living/carbon/human/consistent, dead_turf)
 	dead_crew.mind = allocate(/datum/mind)
 	dead_crew.stat = DEAD

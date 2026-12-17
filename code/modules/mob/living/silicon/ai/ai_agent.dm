@@ -93,6 +93,11 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 	. = ..()
 	if(. == INITIALIZE_HINT_QDEL)
 		return
+	// Agent AIs start with sensor augmentation off. They enable it via
+	// their toggle_sensors action, which also gates the crew sensor
+	// overlay fields in tick snapshots.
+	sensors_on = FALSE
+	remove_sensors()
 	last_agent_laws = agent_law_fingerprint()
 	RegisterSignal(src, COMSIG_MOVABLE_HEAR, PROC_REF(on_agent_hear))
 

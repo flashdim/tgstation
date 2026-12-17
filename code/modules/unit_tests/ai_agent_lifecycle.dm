@@ -1295,40 +1295,130 @@
 	controller.reset_complete = TRUE
 	controller.round_id = "toggle-sensors"
 
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The test AI must start with its sensor augmentation on")
-	var/list/off_result = controller.handle_tick_actions(list(
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The test AI must start with its sensor augmentation off")
+	var/list/on_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
 	))
-	TEST_ASSERT(off_result[1]["ok"], "A valid sensor action must toggle the sensors off")
-	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The first sensor action must switch the sensors off")
+	TEST_ASSERT(on_result[1]["ok"], "A valid sensor action must toggle the sensors on")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The first sensor action must switch the sensors on")
 
 	var/list/cooldown_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
 	))
 	TEST_ASSERT_EQUAL(cooldown_result[1]["reason"], "cooldown", "A repeated same-tick sensor action must be rejected")
-	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A cooldown-rejected sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A cooldown-rejected sensor action must not flip the sensors")
 
 	controller.action_cooldowns = list()
-	var/list/on_result = controller.handle_tick_actions(list(
+	var/list/off_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
 	))
-	TEST_ASSERT(on_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The second sensor action must switch the sensors back on")
+	TEST_ASSERT(off_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The second sensor action must switch the sensors off")
 
 	controller.action_cooldowns = list()
 	ai.incapacitated = TRUE
 	var/list/incap_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
 	TEST_ASSERT_EQUAL(incap_result["reason"], "failed", "An incapacitated AI must not toggle its sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "An incapacitated AI's sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "An incapacitated AI's sensor action must not flip the sensors")
 	ai.incapacitated = FALSE
 
 	var/old_stat = ai.stat
 	ai.stat = DEAD
 	var/list/dead_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
 	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A dead AI's sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A dead AI's sensor action must not flip the sensors")
 	ai.stat = old_stat
 	TEST_ASSERT(!controller.action_on_cooldown("toggle_sensors", null), "A failed sensor action must not start a cooldown")
+
+/datum/unit_test/ai_agent_snapshot_sensor_overlay
+
+/datum/unit_test/ai_agent_snapshot_sensor_overlay/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	// The crew scan covers only the camera's visible turfs, so the scan
+	// range must include the turfs the test crew stand on.
+	var/turf/crit_turf = get_step(run_loc_floor_bottom_left, NORTH)
+	var/turf/dead_turf = get_step(run_loc_floor_bottom_left, EAST)
+	controller.test_eye_visible_turfs = list(run_loc_floor_bottom_left, crit_turf, dead_turf)
+	// Agent AIs start with sensors off; enable them for this test.
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "Test AI must start with sensors off")
+	ai.toggle_sensors()
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "toggle_sensors must switch the sensors on")
+
+	// Place a healthy crew member at the same turf as the camera.
+	var/mob/living/carbon/human/healthy_crew = allocate(/mob/living/carbon/human/consistent, run_loc_floor_bottom_left)
+	healthy_crew.mind = allocate(/datum/mind)
+	healthy_crew.health = healthy_crew.maxHealth
+	healthy_crew.stat = STABLE
+
+	// Place a crit crew member one step north (within camera scan range).
+	var/mob/living/carbon/human/crit_crew = allocate(/mob/living/carbon/human/consistent, crit_turf)
+	crit_crew.mind = allocate(/datum/mind)
+	crit_crew.health = crit_crew.crit_threshold / 2 // Positive health but in soft_crit state
+	crit_crew.stat = SOFT_CRIT
+
+	// Place a dead crew member one step east (within camera scan range).
+	var/mob/living/carbon/human/dead_crew = allocate(/mob/living/carbon/human/consistent, dead_turf)
+	dead_crew.mind = allocate(/datum/mind)
+	dead_crew.stat = DEAD
+
+	// Build snapshot with sensors ON.
+	var/list/snapshot = controller.build_tick_snapshot()
+	TEST_ASSERT_NOTNULL(snapshot, "Snapshot must be present when sensors are on")
+	var/list/entities = snapshot["entities"]
+
+	// Verify healthy crew has sensor overlay fields.
+	var/healthy_ref = REF(healthy_crew)
+	var/list/healthy_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == healthy_ref)
+			healthy_entity = entity
+	TEST_ASSERT_NOTNULL(healthy_entity, "Healthy crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(healthy_entity["health"], 100, "Healthy crew health must be 100")
+	TEST_ASSERT_EQUAL(healthy_entity["life_status"], "stable", "Healthy crew life_status must be stable")
+	TEST_ASSERT_EQUAL(healthy_entity["sensors_on"], TRUE, "sensors_on must be true when sensors are active")
+
+	// Verify crit crew has sensor overlay fields.
+	var/crit_ref = REF(crit_crew)
+	var/list/crit_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == crit_ref)
+			crit_entity = entity
+	TEST_ASSERT_NOTNULL(crit_entity, "Crit crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(crit_entity["life_status"], "soft_crit", "Soft crit crew life_status must be soft_crit")
+
+	// Verify dead crew has sensor overlay fields.
+	var/dead_ref = REF(dead_crew)
+	var/list/dead_entity
+	for(var/list/entity as anything in entities)
+		if(entity["ref"] == dead_ref)
+			dead_entity = entity
+	TEST_ASSERT_NOTNULL(dead_entity, "Dead crew must appear in snapshot")
+	TEST_ASSERT_EQUAL(dead_entity["life_status"], "dead", "Dead crew life_status must be dead")
+
+	// Verify non-crew entities (airlock) do NOT have sensor fields.
+	var/list/airlock_entity
+	for(var/list/entity as anything in entities)
+		if(entity["kind"] == "airlock")
+			airlock_entity = entity
+			break
+	if(airlock_entity)
+		TEST_ASSERT(!("health" in airlock_entity), "Airlock must not have health field")
+		TEST_ASSERT(!("life_status" in airlock_entity), "Airlock must not have life_status field")
+		TEST_ASSERT(!("sensors_on" in airlock_entity), "Airlock must not have sensors_on field")
+
+	// Toggle sensors OFF and verify fields are absent.
+	ai.sensors_on = FALSE
+	var/list/snapshot_off = controller.build_tick_snapshot()
+	TEST_ASSERT_NOTNULL(snapshot_off, "Snapshot must still be present when sensors are off")
+	for(var/list/entity as anything in snapshot_off["entities"])
+		if(entity["kind"] == "crew")
+			TEST_ASSERT(!("health" in entity), "Crew must not have health field when sensors are off")
+			TEST_ASSERT(!("life_status" in entity), "Crew must not have life_status field when sensors are off")
+			TEST_ASSERT(!("sensors_on" in entity), "Crew must not have sensors_on field when sensors are off")
 
 /datum/unit_test/ai_agent_communication_reason_serialization
 

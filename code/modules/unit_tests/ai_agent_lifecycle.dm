@@ -1295,12 +1295,12 @@
 	controller.reset_complete = TRUE
 	controller.round_id = "toggle-sensors"
 
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The test AI must start with its sensor augmentation on")
-	var/list/off_result = controller.handle_tick_actions(list(
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The test AI must start with its sensor augmentation off")
+	var/list/on_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
 	))
-	TEST_ASSERT(off_result[1]["ok"], "A valid sensor action must toggle the sensors off")
-	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The first sensor action must switch the sensors off")
+	TEST_ASSERT(on_result[1]["ok"], "A valid sensor action must toggle the sensors on")
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The first sensor action must switch the sensors on")
 
 	var/list/cooldown_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
@@ -1309,24 +1309,24 @@
 	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A cooldown-rejected sensor action must not flip the sensors")
 
 	controller.action_cooldowns = list()
-	var/list/on_result = controller.handle_tick_actions(list(
+	var/list/off_result = controller.handle_tick_actions(list(
 		list("type" = "toggle_sensors"),
 	))
-	TEST_ASSERT(on_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "The second sensor action must switch the sensors back on")
+	TEST_ASSERT(off_result[1]["ok"], "A sensor action after cooldown must toggle the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "The second sensor action must switch the sensors off")
 
 	controller.action_cooldowns = list()
 	ai.incapacitated = TRUE
 	var/list/incap_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
 	TEST_ASSERT_EQUAL(incap_result["reason"], "failed", "An incapacitated AI must not toggle its sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "An incapacitated AI's sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "An incapacitated AI's sensor action must not flip the sensors")
 	ai.incapacitated = FALSE
 
 	var/old_stat = ai.stat
 	ai.stat = DEAD
 	var/list/dead_result = controller.handle_agent_toggle_sensors(list("type" = "toggle_sensors"), 0)
 	TEST_ASSERT_EQUAL(dead_result["reason"], "dead", "Dead AIs must not toggle sensors")
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "A dead AI's sensor action must not flip the sensors")
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "A dead AI's sensor action must not flip the sensors")
 	ai.stat = old_stat
 	TEST_ASSERT(!controller.action_on_cooldown("toggle_sensors", null), "A failed sensor action must not start a cooldown")
 
@@ -1339,8 +1339,10 @@
 	controller.agent_ai = ai
 	controller.reset_complete = TRUE
 	controller.test_eye_visible_turfs = list(run_loc_floor_bottom_left)
-	// Sensors start ON by default.
-	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "Test AI must start with sensors on")
+	// Agent AIs start with sensors off; enable them for this test.
+	TEST_ASSERT_EQUAL(ai.sensors_on, FALSE, "Test AI must start with sensors off")
+	ai.toggle_sensors()
+	TEST_ASSERT_EQUAL(ai.sensors_on, TRUE, "toggle_sensors must switch the sensors on")
 
 	// Place a healthy crew member at the same turf as the camera.
 	var/mob/living/carbon/human/healthy_crew = allocate(/mob/living/carbon/human/consistent, run_loc_floor_bottom_left)

@@ -1,0 +1,113 @@
+/// Restore the take_picture config even if a test assertion aborts Run().
+/datum/ai_agent_test_take_picture_guard
+	var/datum/config_entry/flag/entry
+	var/old_value
+
+/datum/ai_agent_test_take_picture_guard/New(enabled = TRUE)
+	. = ..()
+	entry = config.entries_by_type[/datum/config_entry/flag/ai_agent_take_picture_enabled]
+	old_value = entry.config_entry_value
+	entry.config_entry_value = enabled
+
+/datum/ai_agent_test_take_picture_guard/Destroy()
+	entry.config_entry_value = old_value
+	entry = null
+	return ..()
+
+/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/take_picture_test
+	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/take_picture_test
+
+/datum/unit_test/ai_agent_take_picture_action
+
+/datum/unit_test/ai_agent_take_picture_action/proc/take_picture(datum/controller/subsystem/ai_agent/controller, target_ref)
+	var/list/results = controller.handle_tick_actions(list(list("type" = "take_picture", "target_ref" = target_ref)))
+	return results[1]
+
+/datum/unit_test/ai_agent_take_picture_action/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	var/turf/seen_turf = run_loc_floor_bottom_left
+	var/turf/unseen_turf = run_loc_floor_top_right
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, seen_turf, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/take_picture_test/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/take_picture_test)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "take_picture"
+	controller.actions_enabled = TRUE
+	allocate(/datum/ai_agent_test_agent_guard, ai)
+	ai.eyeobj.setLoc(seen_turf)
+	controller.test_eye_visible_turfs = list(seen_turf)
+	controller.hidden_camera_turf = unseen_turf
+	var/mob/living/carbon/human/consistent/crew = allocate(/mob/living/carbon/human/consistent, seen_turf)
+	crew.mind_initialize()
+	var/obj/machinery/door/airlock/door = allocate(/obj/machinery/door/airlock, seen_turf)
+	door.invisibility = 0
+	var/obj/item/camera/siliconcam/camera = ai.aicamera
+
+	// Disabled by default config.
+	var/datum/ai_agent_test_take_picture_guard/off_guard = new(FALSE)
+	controller.build_tick_snapshot()
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(door))["reason"], "disabled", "Take picture must be gated by config")
+	TEST_ASSERT(!("photo_summary" in take_picture(controller, REF(door))), "Disabled take picture must not send a summary")
+	qdel(off_guard)
+	allocate(/datum/ai_agent_test_take_picture_guard)
+
+	// Visible snapshot entities can be captured, and a client-less AI is fine.
+	controller.action_cooldowns = list()
+	TEST_ASSERT_NULL(ai.client, "The test AI must be client-less")
+	var/list/result = take_picture(controller, REF(door))
+	TEST_ASSERT(result["ok"], "A visible snapshot entity must be capturable: [result["reason"]]")
+	TEST_ASSERT(istext(result["photo_summary"]), "A successful capture must carry a summary")
+	TEST_ASSERT(length_char(result["photo_summary"]) <= 1000, "Photo summary must be capped")
+	result = take_picture(controller, REF(door))
+	TEST_ASSERT_EQUAL(result["reason"], "cooldown", "Repeated captures of one target must be cooled down")
+	controller.action_cooldowns = list()
+	TEST_ASSERT(take_picture(controller, REF(crew))["ok"], "Visible crew must be capturable")
+
+	// The camera's own flash charge and blending state gate captures.
+	controller.action_cooldowns = list()
+	camera.on = FALSE
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(door))["reason"], "cooldown", "A charging flash must report cooldown")
+	camera.on = TRUE
+	camera.blending = TRUE
+	controller.action_cooldowns = list()
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(door))["reason"], "cooldown", "Blending images must report cooldown")
+	camera.blending = FALSE
+
+	// A hidden locker occupant is not capturable.
+	var/obj/structure/closet/locker = allocate(/obj/structure/closet, seen_turf)
+	TEST_ASSERT(locker.insert(crew), "The crew member must enter the closed locker")
+	controller.action_cooldowns = list()
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(crew))["reason"], "not_visible", "A hidden locker occupant must not be capturable")
+	crew.forceMove(seen_turf)
+
+	// Truncation and markup stripping.
+	controller.action_cooldowns = list()
+	door.name = "<b>[repeat_string(2000, "a")]</b>\n<i>tail</i>"
+	result = take_picture(controller, REF(door))
+	TEST_ASSERT_EQUAL(length_char(result["photo_summary"]), 1000, "Long summaries must be truncated to the protocol limit")
+	TEST_ASSERT(!findtext(result["photo_summary"], "<") && !findtext(result["photo_summary"], "\n"), "Markup and newlines must be removed")
+	door.name = initial(door.name)
+
+	// Invisible, out-of-view, stale and malformed refs are rejected.
+	controller.action_cooldowns = list()
+	door.invisibility = INVISIBILITY_MAXIMUM
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(door))["reason"], "not_visible", "Invisible targets must be rejected")
+	door.invisibility = 0
+	controller.action_cooldowns = list()
+	var/obj/machinery/door/airlock/far_door = allocate(/obj/machinery/door/airlock, unseen_turf)
+	far_door.invisibility = 0
+	controller.build_tick_snapshot()
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(far_door))["reason"], "invalid_ref", "Entities outside the snapshot must be rejected")
+	controller.snapshot_entity_refs[REF(far_door)] = TRUE
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(far_door))["reason"], "not_visible", "Out-of-view targets must be rejected even if listed")
+	controller.hidden_camera_turf = seen_turf
+	controller.action_cooldowns = list()
+	TEST_ASSERT_EQUAL(take_picture(controller, REF(door))["reason"], "not_visible", "Targets that lose camera coverage must be rejected")
+	controller.hidden_camera_turf = unseen_turf
+	var/stale_ref = REF(door)
+	qdel(door)
+	controller.action_cooldowns = list()
+	TEST_ASSERT_EQUAL(take_picture(controller, stale_ref)["reason"], "invalid_ref", "Stale refs must be rejected")
+	TEST_ASSERT_EQUAL(take_picture(controller, "not-a-ref")["reason"], "invalid_ref", "Malformed refs must be rejected")
+	var/list/bad_args = controller.handle_tick_actions(list(list("type" = "take_picture")))
+	TEST_ASSERT_EQUAL(bad_args[1]["reason"], "invalid_args", "A missing target_ref is invalid")

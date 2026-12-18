@@ -35,6 +35,13 @@
 ## Disable before rolling the service back. Rejected actions report "disabled".
 #AI_AGENT_EXAMINE_ENABLED
 
+## Allow the agent's take_picture action, which captures camera-visible entities from its latest
+## snapshot on the AI's silicon camera and confirms each capture with a short text summary (up to
+## 1000 characters); the image itself never crosses the wire. Disabled by default; the agent service
+## must support the take_picture action and photo_summary result field first (receiver-first
+## deployment). Disable before rolling the service back. Rejected actions report "disabled".
+#AI_AGENT_TAKE_PICTURE_ENABLED
+
 ## Optional game-owned personality presets. Deploy a service supporting personality_presets first;
 ## disable this option before rolling back to an older service. Disabled uses service built-ins.
 ## Edit strings/ai_agent_personalities.json and restart the game server to apply changes.

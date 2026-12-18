@@ -805,6 +805,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		var/list/other_fields = action_result.Copy()
 		if(!CONFIG_GET(flag/ai_agent_examine_enabled))
 			other_fields -= "examine_text"
+		if(!CONFIG_GET(flag/ai_agent_take_picture_enabled))
+			other_fields -= "photo_summary"
 		var/list/crew_monitor = other_fields["crew_monitor"]
 		other_fields -= "crew_monitor"
 		var/list/alert_list = other_fields["alert_list"]
@@ -1019,6 +1021,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"jump_to_camera" = "handle_agent_jump_to_camera",
 		"track_mob" = "handle_agent_track_mob",
 		"examine" = "handle_agent_examine",
+		"take_picture" = "handle_agent_take_picture",
 		"toggle_door_open" = "handle_agent_toggle_door_open",
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
@@ -1059,7 +1062,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	// Targeted world actions cool independently; communications share a per-action cooldown.
 	if(action_type == "track_mob")
 		return action["mob_ref"]
-	if(action_type == "jump_to_camera" || action_type == "examine")
+	if(action_type in list("jump_to_camera", "examine", "take_picture"))
 		return action["target_ref"]
 	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
 		return action["door_ref"]
@@ -1563,6 +1566,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"jump_to_camera" = list("target_ref"),
 		"track_mob" = list("mob_ref"),
 		"examine" = list("target_ref"),
+		"take_picture" = list("target_ref"),
 		"toggle_door_open" = list("door_ref"),
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),

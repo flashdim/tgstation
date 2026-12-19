@@ -25,6 +25,10 @@
 	var/mutable_appearance/backdrop = mutable_appearance('icons/hud/screen_gen.dmi', "flash")
 	backdrop.blend_mode = BLEND_OVERLAY
 	backdrop.color = "#292319"
+	// DEBUG #176 - temporary instrumentation, see issue 176
+	var/dbg176_exists = icon_exists('icons/hud/screen_gen.dmi', "flash")
+	var/dbg176_states = length(icon_states_fast('icons/hud/screen_gen.dmi'))
+	world.log << "DBG176 env: byond=[world.byond_version] icon_exists_flash=[dbg176_exists] states_len_screen_gen=[dbg176_states]"
 
 	var/turf/bottom_left = clone_area.bottom_left_turfs[1]
 	var/cloned_center_x = round(bottom_left.x + ((clone_area.width - 1) / 2))
@@ -120,6 +124,13 @@
 		for(var/X in sorted) //these are clones
 			var/obj/effect/appearance_clone/clone = X
 			var/icon/img = getFlatIcon(clone, no_anim = TRUE)
+			// DEBUG #176 - temporary instrumentation, see issue 176
+			var/dbg176_img
+			if(isnull(img))
+				dbg176_img = "NULL"
+			else
+				dbg176_img = "[img.Width()]x[img.Height()]"
+			world.log << "DBG176 clone [clone.type] blend=[clone.blend_mode] state=[clone.icon_state] img=[dbg176_img]"
 			if(!img)
 				CHECK_TICK
 				continue
@@ -157,6 +168,12 @@
 
 	if(print_monochrome)
 		res.GrayScale()
+
+	// DEBUG #176 - temporary instrumentation, see issue 176
+	var/dbg176_center = res.GetPixel(round(res.Width() / 2), round(res.Height() / 2))
+	var/dbg176_corner = res.GetPixel(1, 1)
+	var/dbg176_mid = res.GetPixel(1, round(res.Height() / 2))
+	world.log << "DBG176 res final: [res.Width()]x[res.Height()] center=[dbg176_center] corner=[dbg176_corner] mid=[dbg176_mid]"
 
 	return res
 

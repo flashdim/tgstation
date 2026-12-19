@@ -803,10 +803,6 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 			continue
 		var/list/action_result = action_result_entry
 		var/list/other_fields = action_result.Copy()
-		if(!CONFIG_GET(flag/ai_agent_examine_enabled))
-			other_fields -= "examine_text"
-		if(!CONFIG_GET(flag/ai_agent_take_picture_enabled))
-			other_fields -= "photo_summary"
 		var/list/crew_monitor = other_fields["crew_monitor"]
 		other_fields -= "crew_monitor"
 		var/list/alert_list = other_fields["alert_list"]

@@ -4,12 +4,6 @@
 /// Allow controller-generated speech into agent perception.
 /datum/config_entry/flag/ai_agent_hear_controller_speech
 
-/// Allow the examine action, which returns examine text to the agent. Requires a service that accepts it.
-/datum/config_entry/flag/ai_agent_examine_enabled
-
-/// Allow the take_picture action, which captures camera-visible snapshot entities on the AI's silicon camera and confirms each capture with a short text summary. Requires a service that accepts it.
-/datum/config_entry/flag/ai_agent_take_picture_enabled
-
 /// Send operator personality presets to a compatible agent service.
 /datum/config_entry/flag/ai_agent_personality_presets
 

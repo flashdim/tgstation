@@ -3,8 +3,6 @@
 
 /// Start a capture on the AI's silicon camera for an entity from the latest snapshot.
 /datum/controller/subsystem/ai_agent/proc/handle_agent_take_picture(list/action, action_index)
-	if(!CONFIG_GET(flag/ai_agent_take_picture_enabled))
-		return agent_action_result("take_picture", action_index, FALSE, "disabled")
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	if(QDELETED(ai) || ai.stat == DEAD)
 		return agent_action_result("take_picture", action_index, FALSE, "dead")

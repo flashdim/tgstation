@@ -30,7 +30,7 @@
 /// [photo_N] ref is its 1-based position in photo_order. Captures made through the agent's
 /// take_picture action pass the AI as user; those photos are named after their subject so the
 /// agent (and humans browsing the camera) can tell stored photos apart by content.
-/datum/controller/subsystem/ai_agent/proc/on_agent_photo_captured(obj/source, target, user, datum/picture/picture)
+/datum/controller/subsystem/ai_agent/proc/on_agent_photo_captured(obj/source, atom/target, mob/user, datum/picture/picture)
 	SIGNAL_HANDLER
 	photo_order += picture
 	if(user == agent_ai && !QDELETED(picture) && !QDELETED(target))

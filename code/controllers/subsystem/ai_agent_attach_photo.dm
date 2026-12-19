@@ -5,26 +5,53 @@
 /// Maximum length of a reported photo name, in characters.
 #define AI_AGENT_PHOTO_NAME_LIMIT 128
 
+/// Photos captured through the AI's own silicon camera, in capture order, tracked via
+/// COMSIG_CAMERA_IMAGE_CAPTURED. Owned entirely by this subsystem so no shared camera code changes.
+/datum/controller/subsystem/ai_agent/var/list/datum/picture/photo_order = list()
+
+/// The camera currently feeding photo_order. When the identity changes (new round, recovery,
+/// AI takeover) tracking resets and the old camera stops reporting here.
+/datum/controller/subsystem/ai_agent/var/obj/item/camera/siliconcam/photo_watched_camera
+
+/// Point photo tracking at the AI's silicon camera. Call before anything that reads or
+/// appends to photo_order; a camera identity change (fresh round) starts from an empty list.
+/datum/controller/subsystem/ai_agent/proc/watch_agent_camera(mob/living/silicon/ai/agent_controlled/ai)
+	var/obj/item/camera/siliconcam/camera = ai ? ai.aicamera : null
+	if(photo_watched_camera == camera)
+		return
+	if(!QDELETED(photo_watched_camera))
+		UnregisterSignal(photo_watched_camera, COMSIG_CAMERA_IMAGE_CAPTURED)
+	photo_watched_camera = camera
+	photo_order = list()
+	if(!QDELETED(camera))
+		RegisterSignal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, PROC_REF(on_agent_photo_captured))
+
+/// Signal handler: every capture on the watched camera appends in capture order, so a photo's
+/// [photo_N] ref is its 1-based position in photo_order.
+/datum/controller/subsystem/ai_agent/proc/on_agent_photo_captured(datum/source, target, user, datum/picture/picture)
+	SIGNAL_HANDLER
+	photo_order += picture
+
 /// Build the agent-facing ref for stored photo number [index] (1-based position in the
-/// silicon camera's append-ordered photo list). Raw strings keep the literal brackets;
+/// subsystem's append-ordered photo list). Raw strings keep the literal brackets;
 /// ordinary strings would treat a matched bracket pair as an embedded expression.
 /datum/controller/subsystem/ai_agent/proc/agent_photo_ref(index)
 	return @"[photo_" + "[index]" + @"]"
 
-/// Serialize the most recent stored photos on the AI's silicon camera for the tick payload.
-/// Photo storage is never pruned, so a photo's [photo_N] ref stays valid for the whole
-/// round; only the most recent AI_AGENT_MAX_STORED_PHOTOS are reported each tick. Returns
-/// null when the camera holds no pictures, so the field is omitted from the payload.
+/// Serialize the most recent captured photos for the tick payload. Photo tracking is never
+/// pruned, so a photo's [photo_N] ref stays valid for the whole round; only the most recent
+/// AI_AGENT_MAX_STORED_PHOTOS are reported each tick. Returns null when no photos are tracked,
+/// so the field is omitted from the payload.
 /datum/controller/subsystem/ai_agent/proc/serialize_agent_photos(mob/living/silicon/ai/agent_controlled/ai)
 	if(QDELETED(ai))
 		return null
-	var/obj/item/camera/siliconcam/camera = ai.aicamera
-	if(QDELETED(camera) || !length(camera.photo_order))
+	watch_agent_camera(ai)
+	if(!length(photo_order))
 		return null
 	var/list/result = list()
-	var/first_index = max(1, length(camera.photo_order) - AI_AGENT_MAX_STORED_PHOTOS + 1)
-	for(var/index = first_index to length(camera.photo_order))
-		var/datum/picture/photo = camera.photo_order[index]
+	var/first_index = max(1, length(photo_order) - AI_AGENT_MAX_STORED_PHOTOS + 1)
+	for(var/index = first_index to length(photo_order))
+		var/datum/picture/photo = photo_order[index]
 		if(QDELETED(photo) || !istext(photo.picture_name))
 			continue
 		var/name = trim(ai.sanitize_agent_text(photo.picture_name, AI_AGENT_PHOTO_NAME_LIMIT))
@@ -33,23 +60,21 @@
 		return null
 	return result
 
-/// Resolve an agent-supplied photo ref (see agent_photo_ref) to a stored picture on the AI's
-/// silicon camera. The game is authoritative: malformed, out-of-bounds or deleted photos
-/// resolve to null so the calling action fails with invalid_ref.
+/// Resolve an agent-supplied photo ref (see agent_photo_ref) to a stored picture. The game is
+/// authoritative: malformed, out-of-bounds or deleted photos resolve to null so the calling
+/// action fails with invalid_ref.
 /datum/controller/subsystem/ai_agent/proc/resolve_agent_photo(photo_ref)
-	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
-	if(QDELETED(ai))
+	if(QDELETED(agent_ai))
 		return null
-	var/obj/item/camera/siliconcam/camera = ai.aicamera
-	if(QDELETED(camera) || !length(camera.photo_order))
+	if(!length(photo_order))
 		return null
 	if(!istext(photo_ref) || length_char(photo_ref) < 9 || \
 		copytext(photo_ref, 1, 8) != @"[photo_" || copytext(photo_ref, length_char(photo_ref)) != @"]")
 		return null
 	var/number = text2num(copytext(photo_ref, 8, length_char(photo_ref)))
-	if(!isnum(number) || number < 1 || number > length(camera.photo_order) || number != round(number))
+	if(!isnum(number) || number < 1 || number > length(photo_order) || number != round(number))
 		return null
-	var/datum/picture/photo = camera.photo_order[number]
+	var/datum/picture/photo = photo_order[number]
 	if(QDELETED(photo))
 		return null
 	return photo

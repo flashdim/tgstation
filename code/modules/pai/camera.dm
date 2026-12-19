@@ -5,7 +5,7 @@
 /obj/item/camera/siliconcam/pai_camera/after_picture(mob/user, datum/picture/picture)
 	var/number = length(stored)
 	picture.picture_name = "Image [number] (taken by [loc.name])"
-	store_photo(picture)
+	stored[picture] = TRUE
 	playsound(src, /datum/sound_effect/polaroid, 75, TRUE, -3)
 	balloon_alert(user, "image recorded")
 

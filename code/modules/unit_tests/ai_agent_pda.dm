@@ -363,10 +363,11 @@
 	TEST_ASSERT_NULL(tick["photos"], "A camera holding no pictures must omit the photos field")
 	complete_tick(controller, list())
 
-	// Stored photos serialize with stable positional refs and sanitized names.
-	camera.store_photo(store_test_picture("Test photo 1"))
-	camera.store_photo(store_test_picture("<b>Tagged</b>"))
-	camera.store_photo(store_test_picture("Test photo 3"))
+	// Stored photos serialize with stable positional refs and sanitized names. Emit the
+	// same signal a real capture fires so the tracking wiring itself is under test.
+	send_signal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo 1"))
+	send_signal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("<b>Tagged</b>"))
+	send_signal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo 3"))
 	controller.begin_tick()
 	tick = json_decode(controller.in_flight_request.body)
 	var/list/photos = tick["photos"]
@@ -380,7 +381,7 @@
 
 	// The cap reports only the most recent photos; refs stay globally stable.
 	for(var/index in 4 to 40)
-		camera.store_photo(store_test_picture("Test photo [index]"))
+		send_signal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo [index]"))
 	controller.begin_tick()
 	tick = json_decode(controller.in_flight_request.body)
 	photos = tick["photos"]

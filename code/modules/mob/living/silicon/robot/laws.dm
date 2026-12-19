@@ -49,10 +49,10 @@
 /mob/living/silicon/robot/proc/picturesync()
 	if(isnull(connected_ai?.aicamera) || isnull(aicamera))
 		return
-	for(var/i as anything in aicamera.photo_order)
-		connected_ai.aicamera.store_photo(i)
-	for(var/i as anything in connected_ai.aicamera.photo_order)
-		aicamera.store_photo(i)
+	for(var/i in aicamera.stored)
+		connected_ai.aicamera.stored[i] = TRUE
+	for(var/i in connected_ai.aicamera.stored)
+		aicamera.stored[i] = TRUE
 
 /mob/living/silicon/robot/proc/lawsync()
 	connected_ai?.laws?.ai_to_cyborg(laws)

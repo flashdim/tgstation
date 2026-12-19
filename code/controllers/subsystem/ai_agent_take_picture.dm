@@ -23,13 +23,14 @@
 		return agent_action_result("take_picture", action_index, FALSE, "invalid_ref")
 	if(!is_examine_target_visible(target, ai.eyeobj))
 		return agent_action_result("take_picture", action_index, FALSE, "not_visible")
+	watch_agent_camera(ai)
 	if(!camera.attempt_picture(target, ai))
 		return agent_action_result("take_picture", action_index, FALSE, "cooldown")
 
 	// Name the new photo after its subject so the agent (and humans browsing the
-	// camera) can tell stored photos apart by content. Photo storage is append-only,
-	// so the fresh picture is the last entry in the camera's order.
-	var/datum/picture/photo = camera.photo_order[length(camera.photo_order)]
+	// camera) can tell stored photos apart by content. Photo tracking is append-only,
+	// so the fresh picture is the last entry in the order.
+	var/datum/picture/photo = photo_order[length(photo_order)]
 	if(!QDELETED(photo))
 		photo.picture_name = "Image of [target.name] (in [camera.loc?.name])"
 

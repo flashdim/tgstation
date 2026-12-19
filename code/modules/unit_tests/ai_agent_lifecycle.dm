@@ -1424,7 +1424,6 @@
 
 /datum/unit_test/ai_agent_communication_reason_serialization/Run()
 	allocate(/datum/ai_agent_test_config_guard)
-	allocate(/datum/ai_agent_test_examine_guard, FALSE)
 	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, run_loc_floor_bottom_left, null, /datum/ai_laws/default/asimov)
 	var/datum/controller/subsystem/ai_agent/test_reset/test_tick/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/test_tick)
 	controller.agent_ai = ai
@@ -1460,7 +1459,7 @@
 	TEST_ASSERT_EQUAL(payload["action_results"][2]["reason"], "invalid_args", "The coarse argument reason must be preserved")
 	TEST_ASSERT_EQUAL(payload["action_results"][3]["reason"], "network_unavailable", "The network reason must be serialized")
 	TEST_ASSERT_EQUAL(payload["action_results"][3]["response_tick_id"], 41, "Response correlation must be serialized")
-	TEST_ASSERT(!("examine_text" in payload["action_results"][2]), "Disabled examine text must be omitted from queued results")
+	TEST_ASSERT_EQUAL(payload["action_results"][2]["examine_text"], "queued examine text", "Action-specific fields must pass through serialization unchanged")
 	TEST_ASSERT_EQUAL(results[2]["examine_text"], "queued examine text", "Serialization must not mutate queued examine results")
 	TEST_ASSERT(findtext(request.body, "\"ok\":false"), "Serialized action results must use JSON booleans")
 	controller.restore_tick_events()
@@ -1473,7 +1472,7 @@
 	TEST_ASSERT_EQUAL(retry["action_results"][2]["reason"], "invalid_args", "Retries must preserve existing reasons")
 	TEST_ASSERT_EQUAL(retry["action_results"][3]["reason"], "network_unavailable", "Retries must preserve network failures")
 	TEST_ASSERT_EQUAL(retry["action_results"][3]["response_tick_id"], 41, "Retries must preserve response correlation")
-	TEST_ASSERT(!("examine_text" in retry["action_results"][2]), "Disabled examine text must be omitted from restored results")
+	TEST_ASSERT_EQUAL(retry["action_results"][2]["examine_text"], "queued examine text", "Retries must preserve action-specific fields")
 	TEST_ASSERT_EQUAL(results[1]["reason"], "invalid_channel", "Serialization must not mutate queued results")
 	var/list/success = json_decode(controller.encode_action_results(list(
 		controller.agent_action_result("say_radio", 0, TRUE),

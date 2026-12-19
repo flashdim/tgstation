@@ -111,6 +111,7 @@
 #include "ai_agent_navigation.dm"
 #include "ai_agent_pda.dm"
 #include "ai_agent_smoke.dm"
+#include "ai_agent_take_picture.dm"
 #include "ai_agent_tracking.dm"
 #include "ai_clientless.dm"
 #include "alerts.dm"

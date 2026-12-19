@@ -427,9 +427,11 @@
 	TEST_ASSERT_NOTNULL(stored_message.photo_name, "The recipient's message must carry the photo asset key")
 	TEST_ASSERT_NOTNULL(SSassets.cache[stored_message.photo_name], "The attached photo asset must be registered")
 
-	// A pda_message without a photo_ref still delivers unattached.
+	// A pda_message without a photo_ref still delivers unattached. The body must differ
+	// from the previous message: telecomms broadcasters dedupe identical recent messages.
 	controller.action_cooldowns = list()
 	action -= "photo_ref"
+	action["message"] = "Photo test plain"
 	results = controller.handle_tick_actions(list(action))
 	TEST_ASSERT(results[1]["ok"], "A plain pda_message must still dispatch: [results[1]["reason"]]")
 	TEST_ASSERT_EQUAL(received_messages, 2, "The plain message must reach the target PDA")

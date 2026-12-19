@@ -5,6 +5,16 @@
 	cooldown = 2 SECONDS
 	/// List of all pictures taken by this camera.
 	var/list/datum/picture/stored = list()
+	/// Pictures in append order. Assoc-list iteration order is undefined, so the agent tick
+	/// serializer uses this list for stable [photo_N] refs (1-based position).
+	var/list/datum/picture/photo_order = list()
+
+/// Records a picture exactly once, keeping append order stable for photo_order consumers.
+/obj/item/camera/siliconcam/proc/store_photo(datum/picture/photo)
+	if(photo in photo_order)
+		return
+	photo_order += photo
+	stored[photo] = TRUE
 
 /// Checks if we can take a picture at this moment. Returns TRUE if we can, FALSE if we can't.
 /obj/item/camera/siliconcam/proc/can_take_picture(mob/living/silicon/clicker)
@@ -82,7 +92,7 @@
 /obj/item/camera/siliconcam/ai_camera/after_picture(mob/user, datum/picture/picture)
 	var/number = length(stored)
 	picture.picture_name = "Image [number] (taken by [loc.name])"
-	stored[picture] = TRUE
+	store_photo(picture)
 	balloon_alert(user, "image recorded")
 	user.playsound_local(get_turf(user), /datum/sound_effect/polaroid, 50, TRUE, -3)
 
@@ -99,12 +109,12 @@
 	if(istype(user) && istype(user.connected_ai))
 		var/number = user.connected_ai.aicamera.stored.len
 		picture.picture_name = "Image [number] (taken by [loc.name])"
-		user.connected_ai.aicamera.stored[picture] = TRUE
+		user.connected_ai.aicamera.store_photo(picture)
 		balloon_alert(user, "image recorded and uploaded")
 	else
 		var/number = stored.len
 		picture.picture_name = "Image [number] (taken by [loc.name])"
-		stored[picture] = TRUE
+		store_photo(picture)
 		balloon_alert(user, "image recorded and saved locally")
 	playsound(src, /datum/sound_effect/polaroid, 75, TRUE, -3)
 

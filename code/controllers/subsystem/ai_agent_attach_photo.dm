@@ -9,19 +9,22 @@
 /// COMSIG_CAMERA_IMAGE_CAPTURED. Owned entirely by this subsystem so no shared camera code changes.
 /datum/controller/subsystem/ai_agent/var/list/datum/picture/photo_order = list()
 
-/// The camera currently feeding photo_order. When the identity changes (new round, recovery,
-/// AI takeover) tracking resets and the old camera stops reporting here.
-/datum/controller/subsystem/ai_agent/var/obj/item/camera/siliconcam/photo_watched_camera
+/// Weak ref to the camera currently feeding photo_order. Held weakly on purpose: a strong
+/// reference here would outlive a deleted AI's camera and trip create_and_destroy's GC-failure
+/// accounting. When the identity changes (new round, recovery, AI takeover) tracking resets
+/// and the old camera stops reporting here.
+/datum/controller/subsystem/ai_agent/var/datum/weakref/photo_watched_camera_ref
 
 /// Point photo tracking at the AI's silicon camera. Call before anything that reads or
 /// appends to photo_order; a camera identity change (fresh round) starts from an empty list.
 /datum/controller/subsystem/ai_agent/proc/watch_agent_camera(mob/living/silicon/ai/agent_controlled/ai)
 	var/obj/item/camera/siliconcam/camera = ai ? ai.aicamera : null
-	if(photo_watched_camera == camera)
+	var/obj/item/camera/siliconcam/watched = photo_watched_camera_ref?.resolve()
+	if(watched == camera)
 		return
-	if(!QDELETED(photo_watched_camera))
-		UnregisterSignal(photo_watched_camera, COMSIG_CAMERA_IMAGE_CAPTURED)
-	photo_watched_camera = camera
+	if(!QDELETED(watched))
+		UnregisterSignal(watched, COMSIG_CAMERA_IMAGE_CAPTURED)
+	photo_watched_camera_ref = camera ? WEAKREF(camera) : null
 	photo_order = list()
 	if(!QDELETED(camera))
 		RegisterSignal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, PROC_REF(on_agent_photo_captured))

@@ -23,6 +23,9 @@
 		return agent_action_result("take_picture", action_index, FALSE, "invalid_ref")
 	if(!is_examine_target_visible(target, ai.eyeobj))
 		return agent_action_result("take_picture", action_index, FALSE, "not_visible")
+	// Ensure the capture signal is wired before the (asynchronous) capture runs; the
+	// signal handler names agent-captured photos after their subject.
+	watch_agent_camera(ai)
 	if(!camera.attempt_picture(target, ai))
 		return agent_action_result("take_picture", action_index, FALSE, "cooldown")
 

@@ -1,0 +1,87 @@
+/// Maximum number of stored photos reported in one tick payload. Keep in sync with
+/// MAX_STORED_PHOTOS in tgstation-agent (agent/app/protocol.py).
+#define AI_AGENT_MAX_STORED_PHOTOS 32
+
+/// Maximum length of a reported photo name, in characters.
+#define AI_AGENT_PHOTO_NAME_LIMIT 128
+
+/// Photos captured through the AI's own silicon camera, in capture order, tracked via
+/// COMSIG_CAMERA_IMAGE_CAPTURED. Owned entirely by this subsystem so no shared camera code changes.
+/datum/controller/subsystem/ai_agent/var/list/datum/picture/photo_order = list()
+
+/// The camera currently feeding photo_order. When the identity changes (new round, recovery,
+/// AI takeover) tracking resets and the old camera stops reporting here.
+/datum/controller/subsystem/ai_agent/var/obj/item/camera/siliconcam/photo_watched_camera
+
+/// Point photo tracking at the AI's silicon camera. Call before anything that reads or
+/// appends to photo_order; a camera identity change (fresh round) starts from an empty list.
+/datum/controller/subsystem/ai_agent/proc/watch_agent_camera(mob/living/silicon/ai/agent_controlled/ai)
+	var/obj/item/camera/siliconcam/camera = ai ? ai.aicamera : null
+	if(photo_watched_camera == camera)
+		return
+	if(!QDELETED(photo_watched_camera))
+		UnregisterSignal(photo_watched_camera, COMSIG_CAMERA_IMAGE_CAPTURED)
+	photo_watched_camera = camera
+	photo_order = list()
+	if(!QDELETED(camera))
+		RegisterSignal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, PROC_REF(on_agent_photo_captured))
+
+/// Signal handler: every capture on the watched camera appends in capture order, so a photo's
+/// [photo_N] ref is its 1-based position in photo_order. Captures made through the agent's
+/// take_picture action pass the AI as user; those photos are named after their subject so the
+/// agent (and humans browsing the camera) can tell stored photos apart by content.
+/datum/controller/subsystem/ai_agent/proc/on_agent_photo_captured(obj/source, atom/target, mob/user, datum/picture/picture)
+	SIGNAL_HANDLER
+	photo_order += picture
+	if(user == agent_ai && !QDELETED(picture) && !QDELETED(target))
+		picture.picture_name = "Image of [target.name] (in [source.loc?.name])"
+
+/// Build the agent-facing ref for stored photo number [index] (1-based position in the
+/// subsystem's append-ordered photo list). Raw strings keep the literal brackets;
+/// ordinary strings would treat a matched bracket pair as an embedded expression.
+/datum/controller/subsystem/ai_agent/proc/agent_photo_ref(index)
+	return @"[photo_" + "[index]" + @"]"
+
+/// Serialize the most recent captured photos for the tick payload. Photo tracking is never
+/// pruned, so a photo's [photo_N] ref stays valid for the whole round; only the most recent
+/// AI_AGENT_MAX_STORED_PHOTOS are reported each tick. Returns null when no photos are tracked,
+/// so the field is omitted from the payload.
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_photos(mob/living/silicon/ai/agent_controlled/ai)
+	if(QDELETED(ai))
+		return null
+	watch_agent_camera(ai)
+	if(!length(photo_order))
+		return null
+	var/list/result = list()
+	var/first_index = max(1, length(photo_order) - AI_AGENT_MAX_STORED_PHOTOS + 1)
+	for(var/index = first_index to length(photo_order))
+		var/datum/picture/photo = photo_order[index]
+		if(QDELETED(photo) || !istext(photo.picture_name))
+			continue
+		var/name = trim(ai.sanitize_agent_text(photo.picture_name, AI_AGENT_PHOTO_NAME_LIMIT))
+		result += list(list("ref" = agent_photo_ref(index), "name" = name))
+	if(!length(result))
+		return null
+	return result
+
+/// Resolve an agent-supplied photo ref (see agent_photo_ref) to a stored picture. The game is
+/// authoritative: malformed, out-of-bounds or deleted photos resolve to null so the calling
+/// action fails with invalid_ref.
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_photo(photo_ref)
+	if(QDELETED(agent_ai))
+		return null
+	if(!length(photo_order))
+		return null
+	if(!istext(photo_ref) || length_char(photo_ref) < 9 || \
+		copytext(photo_ref, 1, 8) != @"[photo_" || copytext(photo_ref, length_char(photo_ref)) != @"]")
+		return null
+	var/number = text2num(copytext(photo_ref, 8, length_char(photo_ref)))
+	if(!isnum(number) || number < 1 || number > length(photo_order) || number != round(number))
+		return null
+	var/datum/picture/photo = photo_order[number]
+	if(QDELETED(photo))
+		return null
+	return photo
+
+#undef AI_AGENT_MAX_STORED_PHOTOS
+#undef AI_AGENT_PHOTO_NAME_LIMIT

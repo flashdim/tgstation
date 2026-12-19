@@ -26,6 +26,13 @@
 	if(!camera.attempt_picture(target, ai))
 		return agent_action_result("take_picture", action_index, FALSE, "cooldown")
 
+	// Name the new photo after its subject so the agent (and humans browsing the
+	// camera) can tell stored photos apart by content. Photo storage is append-only,
+	// so the fresh picture is the last entry in the camera's order.
+	var/datum/picture/photo = camera.photo_order[length(camera.photo_order)]
+	if(!QDELETED(photo))
+		photo.picture_name = "Image of [target.name] (in [camera.loc?.name])"
+
 	var/text = replacetext("Captured image of [target.get_examine_name(ai)].", "\n", " ")
 	var/list/result = agent_action_result("take_picture", action_index, TRUE)
 	result["photo_summary"] = trim(ai.sanitize_agent_text(text, AI_AGENT_PHOTO_SUMMARY_LIMIT))

@@ -27,3 +27,6 @@ GLOBAL_LIST_EMPTY(bitflag_lists)
 			set_into = GLOB.bitflag_lists[txt_signature] = new_bitflag_list; \
 		}; \
 	} while (FALSE)
+
+// --- tgs-local-testing loop validation: intentional syntax error, remove me ---
+var/static/tmp/broken_syntax_test((( this_is_not_valid_DM

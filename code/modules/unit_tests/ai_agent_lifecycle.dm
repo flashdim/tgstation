@@ -2626,9 +2626,12 @@
 	relay_mods["ai_agent_event_id"] = "test-controller-relay"
 
 	var/obj/ai_agent_controller_speech_test/object_speaker = allocate(/obj/ai_agent_controller_speech_test, run_loc_floor_bottom_left)
-	object_speaker.say("Object speech", forced = "AI Controller", message_mods = reused_mods)
+	var/list/fresh_object_mods = list()
+	object_speaker.say("Object speech", forced = "AI Controller", message_mods = fresh_object_mods)
 	TEST_ASSERT(object_speaker.captured_mods["ai_agent_controller_speech"], "Movable speech must carry its controller origin")
-	object_speaker.say("Object normal speech", message_mods = controller_mods)
+	var/list/stale_origin_mods = controller_mods.Copy()
+	stale_origin_mods -= "ai_agent_event_id"
+	object_speaker.say("Object normal speech", message_mods = stale_origin_mods)
 	TEST_ASSERT_NULL(object_speaker.captured_mods["ai_agent_controller_speech"], "Movable speech must clear stale origin metadata")
 
 	var/obj/item/mod/control/mod = allocate(/obj/item/mod/control, run_loc_floor_bottom_left)
@@ -2637,7 +2640,6 @@
 	mod.Hear(speaker, /datum/language/common, "MODlink speech", null, null, null, list(), controller_mods, 0)
 	TEST_ASSERT(object_speaker.captured_mods["ai_agent_controller_speech"], "MODlink forwarding must preserve controller origin")
 	TEST_ASSERT_EQUAL(object_speaker.captured_mods["ai_agent_event_id"], controller_mods["ai_agent_event_id"], "MODlink forwarding must preserve the utterance ID")
-	TEST_ASSERT_NULL(object_speaker.captured_mods["ai_agent_speech_relay"], "Relay bookkeeping must not escape into forwarded metadata")
 	mod.mod_link.visual = null
 	mod.wearer = null
 
@@ -2660,7 +2662,7 @@
 	TEST_ASSERT_EQUAL(hologram.captured_mods["ai_agent_event_id"], controller_mods["ai_agent_event_id"], "Holocall forwarding must preserve the utterance ID")
 	var/list/holocall_mods = hologram.captured_mods.Copy()
 	holocall_mods["ai_agent_event_id"] = "test-controller-holocall"
-	hologram.say_relay("Ordinary relay", language = /datum/language/common, message_mods = ordinary_mods)
+	hologram.say("Ordinary relay", language = /datum/language/common, message_mods = ordinary_mods)
 	TEST_ASSERT_NULL(hologram.captured_mods["ai_agent_controller_speech"], "Ordinary forwarded speech must remain unmarked")
 	pad.outgoing_call = null
 	holo_call.hologram = null

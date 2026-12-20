@@ -26,6 +26,11 @@
 	// Ensure the capture signal is wired before the (asynchronous) capture runs; the
 	// signal handler names agent-captured photos after their subject.
 	watch_agent_camera(ai)
+	// The shared ai_camera.after_picture() names photos after the camera's loc (its owning
+	// AI). A client-less agent AI can leave its silicon camera unplaced, which would runtime
+	// the capture before the photo is stored or signalled; make sure it rides with its owner.
+	if(isnull(camera.loc))
+		camera.forceMove(ai)
 	// Pass the AI's eye object, not the AI mob, as the capture "user": capture_image's
 	// visibility checks resolve from the user's turf/view. The agent AI is client-less and
 	// its mob can spawn far from the photographed target, which would make a mob user fail

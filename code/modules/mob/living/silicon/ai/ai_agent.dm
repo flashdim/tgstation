@@ -207,6 +207,14 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 /mob/living/silicon/ai/agent_controlled/proc/agent_law_statement_locked()
 	return law_ui.ui_data(src)["locked"]
 
+/// Clientless hearing is opt-in: /mob/living/Hear() consults this before rejecting a clientless source.
+/mob/living/proc/can_hear_without_client()
+	return FALSE
+
+/// A keyless agent AI keeps hearing so COMSIG_MOVABLE_HEAR can still feed the capture pipeline.
+/mob/living/silicon/ai/agent_controlled/can_hear_without_client()
+	return can_capture_agent_events()
+
 /mob/living/silicon/ai/agent_controlled/proc/can_capture_agent_events()
 	return CONFIG_GET(flag/ai_agent_enabled) && is_agent_controlled && !client && stat != DEAD && SSai_agent?.agent_ai == src
 

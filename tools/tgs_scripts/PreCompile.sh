@@ -84,6 +84,12 @@ cd "$original_dir"
 #cp -f target/i686-unknown-linux-gnu/release/libdreamluau.so "$1/libdreamluau.so"
 #cd ..
 
+if [ ! -f "$1/libdreamluau.so" ]; then
+    echo "Fetching dreamluau..."
+	curl -L -o "$1/libdreamluau.so" "https://github.com/tgstation/dreamluau/releases/download/0.3.0/libdreamluau.so"
+	chmod +775 "$1/libdreamluau.so"
+fi
+
 # compile tgui
 echo "Compiling tgui..."
 cd "$1"

@@ -199,6 +199,8 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 /// Swap upstream examine()'s disconnected-core warning for the agent ownership wording.
 /mob/living/silicon/ai/agent_controlled/examine(mob/user)
 	. = ..()
+	if(!is_agent_controlled) // The ownership marker, not the subtype, controls the warning.
+		return .
 	var/list/examine_lines = .
 	var/core_notice = "[src]Core.exe has stopped responding! NTOS is searching for a solution to the problem..."
 	var/core_index = examine_lines.Find(core_notice)

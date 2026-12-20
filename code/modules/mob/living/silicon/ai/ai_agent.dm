@@ -196,8 +196,27 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 		return
 	return ..()
 
+/// Swap upstream examine()'s disconnected-core warning for the agent ownership wording.
+/mob/living/silicon/ai/agent_controlled/examine(mob/user)
+	. = ..()
+	if(!is_agent_controlled) // The ownership marker, not the subtype, controls the warning.
+		return .
+	var/list/examine_lines = .
+	var/core_notice = "[src]Core.exe has stopped responding! NTOS is searching for a solution to the problem..."
+	var/core_index = examine_lines.Find(core_notice)
+	if(core_index)
+		examine_lines[core_index] = "This AI is controlled by an external AI agent." // Ownership does not establish service or model readiness.
+
 /mob/living/silicon/ai/agent_controlled/proc/agent_law_statement_locked()
 	return law_ui.ui_data(src)["locked"]
+
+/// Clientless hearing is opt-in: /mob/living/Hear() consults this before rejecting a clientless source.
+/mob/living/proc/can_hear_without_client()
+	return FALSE
+
+/// A keyless agent AI keeps hearing so COMSIG_MOVABLE_HEAR can still feed the capture pipeline.
+/mob/living/silicon/ai/agent_controlled/can_hear_without_client()
+	return can_capture_agent_events()
 
 /mob/living/silicon/ai/agent_controlled/proc/can_capture_agent_events()
 	return CONFIG_GET(flag/ai_agent_enabled) && is_agent_controlled && !client && stat != DEAD && SSai_agent?.agent_ai == src

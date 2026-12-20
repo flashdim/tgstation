@@ -712,6 +712,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))
 		payload["station_name"] = station_name
+	var/list/photos = serialize_agent_photos(agent_ai)
+	if(!isnull(photos))
+		payload["photos"] = photos
 	return payload
 
 /// Preserve law order and text; ion laws have no stable numeric identifier.
@@ -1525,6 +1528,15 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(!length(message) || is_ic_filtered_for_pdas(message) || is_soft_ic_filtered_for_pdas(message))
 		return agent_action_result("pda_message", action_index, FALSE, "invalid_args")
 
+	// Photo refs are resolved game-side; a malformed or unknown ref fails the whole action.
+	var/photo_asset_key
+	if(!isnull(action["photo_ref"]))
+		var/datum/picture/attached_photo = resolve_agent_photo(action["photo_ref"])
+		if(isnull(attached_photo))
+			return agent_action_result("pda_message", action_index, FALSE, "invalid_ref")
+		photo_asset_key = SSmodular_computers.get_next_picture_name()
+		SSassets.transport.register_asset(photo_asset_key, attached_photo.picture_image)
+
 	var/datum/signal/subspace/messaging/tablet_message/signal = new(ai, list(
 		"fakename" = ai.name,
 		"fakejob" = "Artificial Intelligence",
@@ -1534,6 +1546,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"rigged" = FALSE,
 		"everyone" = FALSE,
 		"automated" = TRUE,
+		"photo" = photo_asset_key,
 	))
 	var/batch_generation = round_generation
 	var/batch_control_generation = ai.control_generation
@@ -1569,8 +1582,24 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
 	)
+	/// Optional per-action extras; anything outside required+optional is still rejected.
+	var/static/list/optional_fields = list(
+		"pda_message" = list("photo_ref"),
+	)
 	var/list/fields = required_fields[action_type]
-	if(!islist(fields) || length(action) != length(fields) + 1)
+	var/list/optional = optional_fields[action_type]
+	if(!islist(fields))
+		return FALSE
+	var/min_args = length(fields) + 1
+	var/max_args = min_args + (islist(optional) ? length(optional) : 0)
+	if(length(action) < min_args || length(action) > max_args)
+		return FALSE
+	for(var/key in action)
+		if(key == "type")
+			continue
+		if(!(key in fields) && !(islist(optional) && (key in optional)))
+			return FALSE
+	if(!isnull(action["photo_ref"]) && (!istext(action["photo_ref"]) || !length(action["photo_ref"]) || length(action["photo_ref"]) > 64))
 		return FALSE
 	for(var/field in fields)
 		if(field == "message")

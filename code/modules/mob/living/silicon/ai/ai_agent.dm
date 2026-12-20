@@ -199,10 +199,11 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 /// Swap upstream examine()'s disconnected-core warning for the agent ownership wording.
 /mob/living/silicon/ai/agent_controlled/examine(mob/user)
 	. = ..()
+	var/list/examine_lines = .
 	var/core_notice = "[src]Core.exe has stopped responding! NTOS is searching for a solution to the problem..."
-	var/core_index = .Find(core_notice)
+	var/core_index = examine_lines.Find(core_notice)
 	if(core_index)
-		.[core_index] = "This AI is controlled by an external AI agent." // Ownership does not establish service or model readiness.
+		examine_lines[core_index] = "This AI is controlled by an external AI agent." // Ownership does not establish service or model readiness.
 
 /mob/living/silicon/ai/agent_controlled/proc/agent_law_statement_locked()
 	return law_ui.ui_data(src)["locked"]

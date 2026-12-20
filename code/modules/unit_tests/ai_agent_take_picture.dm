@@ -89,3 +89,14 @@
 	TEST_ASSERT_EQUAL(take_picture(controller, "not-a-ref")["reason"], "invalid_ref", "Malformed refs must be rejected")
 	var/list/bad_args = controller.handle_tick_actions(list(list("type" = "take_picture")))
 	TEST_ASSERT_EQUAL(bad_args[1]["reason"], "invalid_args", "A missing target_ref is invalid")
+
+	// End-to-end: a client-less AI must actually produce tracked photos. The AI mob itself has no
+	// view, so capture_image resolves visibility from the eye object's turf; every successful
+	// capture above (door, crew, truncated-name door) must land in photo_order exactly once.
+	var/list/photos = controller.serialize_agent_photos(ai)
+	TEST_ASSERT_NOTNULL(photos, "Client-less AI captures must be tracked as stored photos")
+	TEST_ASSERT_EQUAL(length(photos), 3, "Each successful capture must be tracked exactly once")
+	for(var/index in 1 to length(photos))
+		TEST_ASSERT_EQUAL(photos[index]["ref"], controller.agent_photo_ref(index), "Photo refs must use the stable positional scheme")
+		TEST_ASSERT_NOTNULL(controller.resolve_agent_photo(photos[index]["ref"]), "A tracked photo ref must resolve to its picture")
+	TEST_ASSERT(findtext(photos[1]["name"], "Image of"), "Captured photos must be named after their subject: [photos[1]["name"]]")

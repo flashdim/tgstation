@@ -26,7 +26,12 @@
 	// Ensure the capture signal is wired before the (asynchronous) capture runs; the
 	// signal handler names agent-captured photos after their subject.
 	watch_agent_camera(ai)
-	if(!camera.attempt_picture(target, ai))
+	// Pass the AI's eye object, not the AI mob, as the capture "user": capture_image's
+	// visibility checks resolve from the user's turf/view. The agent AI is client-less and
+	// its mob can spawn far from the photographed target, which would make a mob user fail
+	// the view check silently; the eyeobj sits on the viewed camera's turf instead, matching
+	// the behavior of a cliented AI player.
+	if(!camera.attempt_picture(target, ai.eyeobj))
 		return agent_action_result("take_picture", action_index, FALSE, "cooldown")
 
 	var/text = replacetext("Captured image of [target.get_examine_name(ai)].", "\n", " ")

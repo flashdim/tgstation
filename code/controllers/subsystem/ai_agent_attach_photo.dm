@@ -30,14 +30,17 @@
 		RegisterSignal(camera, COMSIG_CAMERA_IMAGE_CAPTURED, PROC_REF(on_agent_photo_captured))
 
 /// Signal handler: every capture on the watched camera appends in capture order, so a photo's
-/// [photo_N] ref is its 1-based position in photo_order. Captures made through the agent's
-/// take_picture action pass the AI as user; those photos are named after their subject so the
-/// agent (and humans browsing the camera) can tell stored photos apart by content.
+/// [photo_N] ref is its 1-based position in photo_order. The watched camera only ever captures
+/// through the agent's take_picture action (the agent AI is client-less and cannot click-intercept),
+/// so every capture here is renamed after its subject for content-based disambiguation, and is
+/// file-logged under the same config flag that gates human camera logging.
 /datum/controller/subsystem/ai_agent/proc/on_agent_photo_captured(obj/source, atom/target, mob/user, datum/picture/picture)
 	SIGNAL_HANDLER
 	photo_order += picture
-	if(user == agent_ai && !QDELETED(picture) && !QDELETED(target))
+	if(!isnull(target) && !QDELETED(target) && !QDELETED(picture))
 		picture.picture_name = "Image of [target.name] (in [source.loc?.name])"
+		if(CONFIG_GET(flag/picture_logging_camera))
+			picture.log_to_file()
 
 /// Build the agent-facing ref for stored photo number [index] (1-based position in the
 /// subsystem's append-ordered photo list). Raw strings keep the literal brackets;

@@ -38,7 +38,10 @@
 	SIGNAL_HANDLER
 	photo_order += picture
 	if(!isnull(target) && !QDELETED(target) && !QDELETED(picture))
-		picture.picture_name = "Image of [target.name] (in [source.loc?.name])"
+		// Name after the subject and WHERE it was photographed: the subject's area.
+		// (The camera's own loc is its owner AI - agent cameras ride inside the AI.)
+		var/area/photo_area = get_area(target)
+		picture.picture_name = photo_area ? "Image of [target.name] (in [photo_area.name])" : "Image of [target.name]"
 		if(CONFIG_GET(flag/picture_logging_camera))
 			picture.log_to_file()
 

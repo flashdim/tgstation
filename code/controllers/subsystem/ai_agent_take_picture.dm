@@ -31,6 +31,10 @@
 	// the capture before the photo is stored or signalled; make sure it rides with its owner.
 	if(isnull(camera.loc))
 		camera.forceMove(ai)
+	// Agent captures always use the camera's maximum aperture (a full-field-of-view shot);
+	// CAMERA_PICTURE_SIZE_HARD_LIMIT is also where a human player's zoom UI caps out.
+	camera.picture_size_x = CAMERA_PICTURE_SIZE_HARD_LIMIT
+	camera.picture_size_y = CAMERA_PICTURE_SIZE_HARD_LIMIT
 	// Pass the AI's eye object, not the AI mob, as the capture "user": capture_image's
 	// visibility checks resolve from the user's turf/view. The agent AI is client-less and
 	// its mob can spawn far from the photographed target, which would make a mob user fail

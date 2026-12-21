@@ -48,6 +48,8 @@ SUBSYSTEM_DEF(ai_agent)
 	var/actions_enabled = TRUE
 	var/action_generation = 0
 	var/reset_pending = FALSE
+	/// Diagnostic dump of the can_execute_action_batch components, set before handle_tick_actions returns null.
+	var/diag_last_batch_abort = ""
 	var/next_request_time = 0
 	var/retry_delay = 1 SECONDS
 	var/camera_location_failure_reported = FALSE
@@ -363,6 +365,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 
 /datum/controller/subsystem/ai_agent/proc/can_perceive_camera()
 	return !QDELETED(agent_ai) && isturf(agent_ai.loc) && !agent_ai.shunted && !agent_ai.aiRestorePowerRoutine
+
+// Diagnostic: dump every component checked by can_execute_action_batch and can_send_tick with live values.
+/datum/controller/subsystem/ai_agent/proc/build_diag_batch_abort(mob/living/silicon/ai/agent_controlled/batch_ai, batch_generation, batch_control_generation)
+	if(QDELETED(batch_ai) || QDELETED(agent_ai))
+		return "batch_abort: ai deleted (agent_ai_qdel=[QDELETED(agent_ai)] batch_ai_qdel=[QDELETED(batch_ai)]) at [world.time]"
+	return "batch_abort at [world.time]: cfg_enabled=[CONFIG_GET(flag/ai_agent_enabled)] reset_complete=[reset_complete] reset_pending=[reset_pending] gen=[batch_generation]/[round_generation] control_gen=[batch_control_generation]/[batch_ai.control_generation] ai_match=[agent_ai == batch_ai] refs=[REF(agent_ai)]/[REF(batch_ai)] key_set=[!isnull(batch_ai.key)] is_agent_controlled=[batch_ai.is_agent_controlled] client_set=[!isnull(batch_ai.client)] stat=[batch_ai.stat]/DEAD=[DEAD] isturf_loc=[isturf(agent_ai.loc)] loc_ref=[REF(agent_ai.loc)] shunted=[agent_ai.shunted] restore_power=[agent_ai.aiRestorePowerRoutine]"
 
 /// Return null when the AI eye does not have a camera-visible location.
 /datum/controller/subsystem/ai_agent/proc/build_tick_camera()
@@ -1626,6 +1634,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		log_game("AI agent actions capped at [AI_AGENT_MAX_ACTIONS] per tick; dropping [length(actions) - AI_AGENT_MAX_ACTIONS].")
 	for(var/action_index in 1 to action_count)
 		if(!can_execute_action_batch(batch_ai, batch_generation, batch_control_generation))
+			diag_last_batch_abort = build_diag_batch_abort(batch_ai, batch_generation, batch_control_generation)
 			return null
 		var/list/action = actions[action_index]
 		var/action_type = istext(action["type"]) ? copytext_char(action["type"], 1, 65) : ""
@@ -1660,6 +1669,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		else
 			result = call(src, handler)(action, action_index - 1)
 			if(!can_execute_action_batch(batch_ai, batch_generation, batch_control_generation))
+				diag_last_batch_abort = build_diag_batch_abort(batch_ai, batch_generation, batch_control_generation)
 				return null
 			if(islist(result) && result["ok"])
 				start_action_cooldown(action_type, action_cooldown_target(action, action_type), AI_AGENT_ACTION_COOLDOWN)

@@ -5,6 +5,9 @@
 
 /datum/unit_test/ai_agent_take_picture_action/proc/take_picture(datum/controller/subsystem/ai_agent/controller, target_ref)
 	var/list/results = controller.handle_tick_actions(list(list("type" = "take_picture", "target_ref" = target_ref)))
+	if(isnull(results))
+		TEST_FAIL("Batch aborted: [controller.diag_last_batch_abort]")
+		return list("ok" = FALSE, "reason" = "diag_abort")
 	return results[1]
 
 // A completed capture leaves the flash disarmed (on_flash sets on = FALSE) until an async recharge

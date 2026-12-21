@@ -1,3 +1,9 @@
+/// Unit-test console on a fresh, non-station z-level: report communication availability
+/// directly instead of relying on the station/centcom z-level check in has_communication().
+/obj/machinery/computer/communications/ai_agent_test
+	has_communication()
+		return TRUE
+
 /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/shuttle_comms_test
 	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/shuttle_comms_test
 
@@ -33,7 +39,7 @@
 	camera.c_tag = "Shuttle Comms Test"
 	var/datum/camerachunk/chunk = SScameras.generate_chunk(seen_turf.x, seen_turf.y, seen_turf.z)
 	chunk.update()
-	var/obj/machinery/computer/communications/console = allocate(/obj/machinery/computer/communications, seen_turf)
+	var/obj/machinery/computer/communications/console = allocate(/obj/machinery/computer/communications/ai_agent_test, seen_turf)
 	console.invisibility = 0
 	TEST_ASSERT(ai.can_see(console), "The test AI must have camera coverage of the console")
 
@@ -79,6 +85,7 @@
 	TEST_ASSERT_EQUAL(toggle_emergency_access(controller, REF(console))["reason"], "cooldown", "Emergency access must respect the console cooldown")
 	console.toggle_max_uses = 3
 	console.toggle_uses = 0
+	GLOB.emergency_access = was_emergency_access
 
 	// Status message and picture go through post_status.
 	controller.action_cooldowns = list()

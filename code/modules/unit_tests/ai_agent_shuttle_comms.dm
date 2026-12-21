@@ -142,6 +142,9 @@
 		result = do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))
 		TEST_ASSERT(result["ok"], "A valid shuttle call must succeed when evacuation is possible: [result["reason"]]")
 		TEST_ASSERT_EQUAL(SSshuttle.emergency.mode, SHUTTLE_CALL, "The shuttle must be en route after a successful call")
+		// Restore the pre-test shuttle state so later tests are not run against an
+		// evacuating round (requestEvac() also flips emergency-access related globals).
+		SSshuttle.emergency.mode = SHUTTLE_IDLE
 
 	// Dead AIs cannot act through any of these handlers. The batch gate rejects
 	// dead AIs before dispatch (handle_tick_actions returns null), so exercise

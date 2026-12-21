@@ -12,10 +12,14 @@
 // A null batch return means the action gate rejected this tick; record the full gate
 // state as a normal assertion failure instead of crashing on an index runtime.
 /datum/unit_test/ai_agent_shuttle_comms_action/proc/do_action(datum/controller/subsystem/ai_agent/controller, list/action)
+	// Station power events can trip the AI's restore-power routine while a test sleeps between probes;
+	// that gate path is covered by ai_agent_lifecycle. Clear it here (atomic with respect to timers,
+	// since no world.tick runs between these statements) so this feature test stays deterministic.
+	controller.agent_ai?.setAiRestorePowerRoutine(POWER_RESTORATION_OFF)
 	var/list/results = controller.handle_tick_actions(list(action))
 	if(!islist(results))
 		var/mob/living/silicon/ai/agent_controlled/probe_ai = controller.agent_ai
-		TEST_ASSERT(FALSE, "The batch gate rejected a [action["type"]] probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] recheck=[controller.can_send_tick()] qdel=[QDELETED(probe_ai)] loc_type=[probe_ai?.loc?.type] loc=[probe_ai?.loc?.x],[probe_ai?.loc?.y],[probe_ai?.loc?.z] shunted=[probe_ai?.shunted] power_routine=[probe_ai?.aiRestorePowerRoutine] controlled=[probe_ai?.is_agent_controlled] key_set=[!isnull(probe_ai?.key)] client_set=[!isnull(probe_ai?.client)] stat=[probe_ai?.stat] ai_ref=[REF(controller.agent_ai)]")
+		TEST_FAIL("The batch gate rejected a [action["type"]] probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] recheck=[controller.can_send_tick()] qdel=[QDELETED(probe_ai)] loc_type=[probe_ai?.loc?.type] loc=[probe_ai?.loc?.x],[probe_ai?.loc?.y],[probe_ai?.loc?.z] shunted=[probe_ai?.shunted] power_routine=[probe_ai?.aiRestorePowerRoutine] controlled=[probe_ai?.is_agent_controlled] key_set=[!isnull(probe_ai?.key)] client_set=[!isnull(probe_ai?.client)] stat=[probe_ai?.stat] ai_ref=[REF(controller.agent_ai)]")
 	return results ? results[1] : null
 
 /datum/unit_test/ai_agent_shuttle_comms_action/proc/set_security_level(datum/controller/subsystem/ai_agent/controller, console_ref, level)
@@ -105,9 +109,10 @@
 	controller.action_cooldowns = list()
 	TEST_ASSERT_EQUAL(do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "not-a-picture"))["reason"], "invalid_args", "Unapproved pictures must be rejected")
 	controller.action_cooldowns = list()
+	controller.agent_ai?.setAiRestorePowerRoutine(POWER_RESTORATION_OFF)
 	var/list/bad_args = controller.handle_tick_actions(list(list("type" = "set_security_level", "console_ref" = REF(console))))
 	if(!islist(bad_args) || !length(bad_args))
-		TEST_ASSERT(FALSE, "The batch gate rejected the missing-level probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] stat=[controller.agent_ai?.stat]")
+		TEST_FAIL("The batch gate rejected the missing-level probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] stat=[controller.agent_ai?.stat]")
 		return
 	TEST_ASSERT_EQUAL(bad_args[1]["reason"], "invalid_args", "A missing level is invalid")
 

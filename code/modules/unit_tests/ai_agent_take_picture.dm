@@ -9,7 +9,8 @@
 /datum/unit_test/ai_agent_take_picture_action/proc/take_picture(datum/controller/subsystem/ai_agent/controller, target_ref)
 	var/list/results = controller.handle_tick_actions(list(list("type" = "take_picture", "target_ref" = target_ref)))
 	if(!islist(results))
-		TEST_ASSERT(FALSE, "The batch gate rejected a take_picture probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] perceive=[controller.can_perceive_camera()] stat=[controller.agent_ai?.stat] key_set=[!isnull(controller.agent_ai?.key)] client=[!isnull(controller.agent_ai?.client)]")
+		var/mob/living/silicon/ai/agent_controlled/probe_ai = controller.agent_ai
+		TEST_ASSERT(FALSE, "The batch gate rejected a take_picture probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] recheck=[controller.can_send_tick()] qdel=[QDELETED(probe_ai)] loc_type=[probe_ai?.loc?.type] shunted=[probe_ai?.shunted] power_routine=[probe_ai?.aiRestorePowerRoutine] controlled=[probe_ai?.is_agent_controlled] key_set=[!isnull(probe_ai?.key)] client_set=[!isnull(probe_ai?.client)] stat=[probe_ai?.stat]")
 	return results ? results[1] : null
 
 // A completed capture leaves the flash disarmed (on_flash sets on = FALSE) until an async recharge

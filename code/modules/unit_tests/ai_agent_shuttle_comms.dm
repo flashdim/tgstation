@@ -14,7 +14,8 @@
 /datum/unit_test/ai_agent_shuttle_comms_action/proc/do_action(datum/controller/subsystem/ai_agent/controller, list/action)
 	var/list/results = controller.handle_tick_actions(list(action))
 	if(!islist(results))
-		TEST_ASSERT(FALSE, "The batch gate rejected a [action["type"]] probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] stat=[controller.agent_ai?.stat]")
+		var/mob/living/silicon/ai/agent_controlled/probe_ai = controller.agent_ai
+		TEST_ASSERT(FALSE, "The batch gate rejected a [action["type"]] probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] recheck=[controller.can_send_tick()] qdel=[QDELETED(probe_ai)] loc_type=[probe_ai?.loc?.type] loc=[probe_ai?.loc?.x],[probe_ai?.loc?.y],[probe_ai?.loc?.z] shunted=[probe_ai?.shunted] power_routine=[probe_ai?.aiRestorePowerRoutine] controlled=[probe_ai?.is_agent_controlled] key_set=[!isnull(probe_ai?.key)] client_set=[!isnull(probe_ai?.client)] stat=[probe_ai?.stat] ai_ref=[REF(controller.agent_ai)]")
 	return results ? results[1] : null
 
 /datum/unit_test/ai_agent_shuttle_comms_action/proc/set_security_level(datum/controller/subsystem/ai_agent/controller, console_ref, level)

@@ -3,9 +3,14 @@
 
 /datum/unit_test/ai_agent_take_picture_action
 
+// A null batch return means the action gate rejected this tick; record the full gate
+// state as a normal assertion failure instead of crashing on an index runtime, which
+// would hide every later section of the test.
 /datum/unit_test/ai_agent_take_picture_action/proc/take_picture(datum/controller/subsystem/ai_agent/controller, target_ref)
 	var/list/results = controller.handle_tick_actions(list(list("type" = "take_picture", "target_ref" = target_ref)))
-	return results[1]
+	if(!islist(results))
+		TEST_ASSERT(FALSE, "The batch gate rejected a take_picture probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] perceive=[controller.can_perceive_camera()] stat=[controller.agent_ai?.stat] key_set=[!isnull(controller.agent_ai?.key)] client=[!isnull(controller.agent_ai?.client)]")
+	return results ? results[1] : null
 
 // A completed capture leaves the flash disarmed (on_flash sets on = FALSE) until an async recharge
 // timer fires, and unit tests run faster than that timer. Simulate a recharged flash after each
@@ -117,4 +122,7 @@
 	TEST_ASSERT_EQUAL(take_picture(controller, stale_ref)["reason"], "invalid_ref", "Stale refs must be rejected")
 	TEST_ASSERT_EQUAL(take_picture(controller, "not-a-ref")["reason"], "invalid_ref", "Malformed refs must be rejected")
 	var/list/bad_args = controller.handle_tick_actions(list(list("type" = "take_picture")))
+	if(!islist(bad_args) || !length(bad_args))
+		TEST_ASSERT(FALSE, "The batch gate rejected the missing-arg probe: cfg=[CONFIG_GET(flag/ai_agent_enabled)] reset=[controller.reset_complete]/[controller.reset_pending] can_send_tick=[controller.can_send_tick()] stat=[controller.agent_ai?.stat]")
+		return
 	TEST_ASSERT_EQUAL(bad_args[1]["reason"], "invalid_args", "A missing target_ref is invalid")

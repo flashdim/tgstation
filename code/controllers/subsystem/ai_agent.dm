@@ -832,7 +832,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	station_fields -= "shuttle"
 	station_fields -= "emergency_access"
 	var/station_prefix = length(station_fields) ? "[copytext(json_encode(station_fields), 1, -1)]," : "{"
-	return ",\"station\":[station_prefix]\"shuttle\":[shuttle_prefix]\"can_call\":[can_call ? \"true\" : \"false\"]},\"emergency_access\":[station[\"emergency_access\"] ? \"true\" : \"false\"]}"
+	var/can_call_json = json_encode(can_call == TRUE)
+	var/emergency_access_json = json_encode(station["emergency_access"] == TRUE)
+	return ",\"station\":[station_prefix]\"shuttle\":[shuttle_prefix]\"can_call\":[can_call_json]},\"emergency_access\":[emergency_access_json]}"
 
 /datum/controller/subsystem/ai_agent/proc/encode_action_results(list/action_results)
 	var/list/encoded_results = list()

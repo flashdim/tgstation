@@ -97,7 +97,6 @@
 	if(!resolution["target"])
 		return agent_action_result("set_status_message", action_index, FALSE, resolution["reason"])
 
-	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	var/obj/machinery/computer/communications/console = resolution["target"]
 
 	var/line_one = reject_bad_text(trim(action["upper_text"]), MAX_STATUS_LINE_LENGTH) || ""

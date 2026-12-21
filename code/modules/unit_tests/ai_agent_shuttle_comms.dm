@@ -27,8 +27,15 @@
 	ai.eyeobj.setLoc(seen_turf)
 	controller.test_eye_visible_turfs = list(seen_turf)
 	controller.hidden_camera_turf = unseen_turf
+	// Camera coverage is map-dependent; install a camera over the test turf so
+	// can_see() succeeds on every station map (same pattern as ai_agent_door_control).
+	var/obj/machinery/camera/camera = allocate(/obj/machinery/camera, seen_turf)
+	camera.c_tag = "Shuttle Comms Test"
+	var/datum/camerachunk/chunk = SScameras.generate_chunk(seen_turf.x, seen_turf.y, seen_turf.z)
+	chunk.update()
 	var/obj/machinery/computer/communications/console = allocate(/obj/machinery/computer/communications, seen_turf)
 	console.invisibility = 0
+	TEST_ASSERT(ai.can_see(console), "The test AI must have camera coverage of the console")
 
 	TEST_ASSERT_NULL(ai.client, "The test AI must be client-less")
 	var/list/snapshot = controller.build_tick_snapshot()

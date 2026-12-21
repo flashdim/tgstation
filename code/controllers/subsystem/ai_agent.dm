@@ -824,7 +824,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 /datum/controller/subsystem/ai_agent/proc/encode_station_json(list/station)
 	if(!islist(station) || !islist(station["shuttle"]) || !isnum(station["emergency_access"]))
 		return ""
-	var/list/shuttle = station["shuttle"].Copy()
+	var/list/shuttle_source = station["shuttle"]
+	var/list/shuttle = shuttle_source.Copy()
 	var/can_call = shuttle["can_call"]
 	shuttle -= "can_call"
 	var/shuttle_prefix = length(shuttle) ? "[copytext(json_encode(shuttle), 1, -1)]," : "{"

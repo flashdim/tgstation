@@ -135,7 +135,7 @@
 	TEST_ASSERT_EQUAL(do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))["reason"], "dead", "Dead AIs must not call the shuttle")
 	controller.action_cooldowns = list()
 	TEST_ASSERT_EQUAL(set_security_level(controller, REF(console), "blue")["reason"], "dead", "Dead AIs must not use comms consoles")
-	ai.stat = CONSCIOUS
+	ai.stat = STABLE
 
 	// Station feedback serialisation encodes JSON booleans for can_call/emergency_access.
 	var/list/station_fragment_source = list(

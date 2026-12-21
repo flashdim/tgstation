@@ -1,8 +1,8 @@
 /// Unit-test console on a fresh, non-station z-level: report communication availability
 /// directly instead of relying on the station/centcom z-level check in has_communication().
 /obj/machinery/computer/communications/ai_agent_test
-	has_communication()
-		return TRUE
+/obj/machinery/computer/communications/ai_agent_test/has_communication()
+	return TRUE
 
 /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/shuttle_comms_test
 	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/shuttle_comms_test
@@ -143,12 +143,13 @@
 		TEST_ASSERT(result["ok"], "A valid shuttle call must succeed when evacuation is possible: [result["reason"]]")
 		TEST_ASSERT_EQUAL(SSshuttle.emergency.mode, SHUTTLE_CALL, "The shuttle must be en route after a successful call")
 
-	// Dead AIs cannot act through any of these handlers.
+	// Dead AIs cannot act through any of these handlers. The batch gate rejects
+	// dead AIs before dispatch (handle_tick_actions returns null), so exercise
+	// the handlers directly for their own dead checks.
 	ai.stat = DEAD
-	controller.action_cooldowns = list()
-	TEST_ASSERT_EQUAL(do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))["reason"], "dead", "Dead AIs must not call the shuttle")
-	controller.action_cooldowns = list()
-	TEST_ASSERT_EQUAL(set_security_level(controller, REF(console), "blue")["reason"], "dead", "Dead AIs must not use comms consoles")
+	TEST_ASSERT_NULL(controller.handle_tick_actions(list(list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))), "Dead AIs must be rejected at the batch gate")
+	TEST_ASSERT_EQUAL(controller.handle_agent_call_emergency_shuttle(list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"), 0)["reason"], "dead", "Dead AIs must not call the shuttle")
+	TEST_ASSERT_EQUAL(controller.handle_agent_set_security_level(list("type" = "set_security_level", "console_ref" = REF(console), "level" = "blue"), 0)["reason"], "dead", "Dead AIs must not use comms consoles")
 	ai.stat = STABLE
 
 	// Station feedback serialisation encodes JSON booleans for can_call/emergency_access.

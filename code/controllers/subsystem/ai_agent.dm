@@ -591,6 +591,19 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 					state += "electrified"
 				if(!append_snapshot_entity(snapshot, airlock, "airlock", state, eye, visible_turfs))
 					return snapshot
+			else if(istype(target, /obj/machinery/computer/communications))
+				var/obj/machinery/computer/communications/console = target
+				if(console.invisibility > eye.see_invisible)
+					continue
+				var/list/state = list()
+				if(console.machine_stat & NOPOWER)
+					state += "no_power"
+				if(console.machine_stat & BROKEN)
+					state += "broken"
+				if(console.syndicate)
+					state += "syndicate"
+				if(!append_snapshot_entity(snapshot, console, "communications", state, eye, visible_turfs))
+					return snapshot
 
 	return snapshot
 
@@ -715,6 +728,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/photos = serialize_agent_photos(agent_ai)
 	if(!isnull(photos))
 		payload["photos"] = photos
+	var/list/station = serialize_station_state()
+	if(!isnull(station))
+		payload["station"] = station
 	return payload
 
 /// Preserve law order and text; ion laws have no stable numeric identifier.
@@ -792,12 +808,36 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/snapshot_fields = snapshot.Copy()
 	snapshot_fields -= "truncated"
 	var/snapshot_prefix = length(snapshot_fields) ? "[copytext(json_encode(snapshot_fields), 1, -1)]," : "{"
+	var/list/station_payload = payload["station"]
+	if(islist(station_payload))
+		other_fields -= "station"
 	var/other_json = json_encode(other_fields)
 	var/action_results_json = encode_action_results(action_results)
 	var/status_json = "[status_prefix]\"carded\":[status["carded"] ? "true" : "false"], \
 		\"shunted\":[status["shunted"] ? "true" : "false"]}"
 	var/snapshot_json = "[snapshot_prefix]\"truncated\":[snapshot["truncated"] ? "true" : "false"]}"
-	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json]}"
+	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json][encode_station_json(station_payload)]}"
+
+/// Encode the optional station-state feedback as JSON booleans. The caller removes
+/// "station" from other_fields before encoding it, so this fragment is the only copy.
+/// Returns a leading-comma fragment, or "" when there is nothing usable to encode.
+/datum/controller/subsystem/ai_agent/proc/encode_station_json(list/station)
+	if(!islist(station) || !islist(station["shuttle"]) || !isnum(station["emergency_access"]))
+		return ""
+	var/list/shuttle_source = station["shuttle"]
+	var/list/shuttle = shuttle_source.Copy()
+	var/can_call = shuttle["can_call"]
+	shuttle -= "can_call"
+	var/shuttle_prefix = length(shuttle) ? "[copytext(json_encode(shuttle), 1, -1)]," : "{"
+	var/list/station_fields = station.Copy()
+	station_fields -= "shuttle"
+	station_fields -= "emergency_access"
+	var/station_prefix = length(station_fields) ? "[copytext(json_encode(station_fields), 1, -1)]," : "{"
+	// DM has no real boolean type: json_encode() of a comparison result emits the
+	// number 1/0, not true/false. Encode as literal strings like encode_agent_alert_list.
+	var/can_call_json = can_call == TRUE ? "true" : "false"
+	var/emergency_access_json = station["emergency_access"] == TRUE ? "true" : "false"
+	return ",\"station\":[station_prefix]\"shuttle\":[shuttle_prefix]\"can_call\":[can_call_json]},\"emergency_access\":[emergency_access_json]}"
 
 /datum/controller/subsystem/ai_agent/proc/encode_action_results(list/action_results)
 	var/list/encoded_results = list()
@@ -1026,6 +1066,11 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_door_electrified" = "handle_agent_set_door_electrified",
 		"toggle_camera_light" = "handle_agent_toggle_camera_light",
 		"toggle_sensors" = "handle_agent_toggle_sensors",
+		"call_emergency_shuttle" = "handle_agent_call_emergency_shuttle",
+		"set_security_level" = "handle_agent_set_security_level",
+		"toggle_emergency_access" = "handle_agent_toggle_emergency_access",
+		"set_status_message" = "handle_agent_set_status_message",
+		"set_status_picture" = "handle_agent_set_status_picture",
 	)
 	return action_handlers[action_type]
 
@@ -1065,6 +1110,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["target_ref"]
 	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
 		return action["door_ref"]
+	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture"))
+		return action["console_ref"]
 	return null
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_action_disabled(list/action, action_index)
@@ -1581,6 +1628,11 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_door_electrified" = list("door_ref", "state"),
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
+		"call_emergency_shuttle" = list("reason"),
+		"set_security_level" = list("console_ref", "level"),
+		"toggle_emergency_access" = list("console_ref"),
+		"set_status_message" = list("console_ref", "upper_text", "lower_text"),
+		"set_status_picture" = list("console_ref", "picture"),
 	)
 	/// Optional per-action extras; anything outside required+optional is still rejected.
 	var/static/list/optional_fields = list(
@@ -1606,6 +1658,15 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 			if(!istext(action[field]) || length_char(action[field]) > 500)
 				return FALSE
 		else if(findtext(field, "_ref"))
+			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
+				return FALSE
+		else if(field == "reason")
+			if(!istext(action[field]) || length_char(action[field]) > 500)
+				return FALSE
+		else if(field in list("upper_text", "lower_text"))
+			if(!istext(action[field]) || length_char(action[field]) > MAX_STATUS_LINE_LENGTH)
+				return FALSE
+		else if(field in list("level", "picture"))
 			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
 				return FALSE
 		else if(field == "channel")

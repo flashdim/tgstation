@@ -131,7 +131,7 @@
 	// them yields exactly the wire literals. EMP scrambling can only pick from the same
 	// list, so the mapping stays valid either way.
 	if(istext(target.wanted_status) && (target.wanted_status in WANTED_STATUSES()))
-		record["wanted_status"] = LOWWER_TEXT(target.wanted_status)
+		record["wanted_status"] = lowertext(target.wanted_status)
 	var/list/crimes = serialize_agent_crimes(ai, target)
 	record["crimes"] = crimes["items"]
 	record["crimes_truncated"] = crimes["truncated"]

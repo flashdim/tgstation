@@ -262,7 +262,6 @@
 	// Per-console cooldowns: a repeat read is denied, other consoles are unaffected.
 	controller.action_cooldowns = list()
 	TEST_ASSERT(read_security(controller, REF(security_console))["ok"], "The first read must succeed")
-	controller.action_cooldowns = list()
 	TEST_ASSERT_EQUAL(read_security(controller, REF(security_console))["reason"], "cooldown", "Repeat reads must respect the console cooldown")
 	controller.action_cooldowns = list()
 	TEST_ASSERT(read_medical(controller, REF(medical_console))["ok"], "Reads on a different console must not be blocked by another console's cooldown")

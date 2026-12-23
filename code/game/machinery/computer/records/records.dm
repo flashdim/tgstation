@@ -155,6 +155,7 @@
 
 	new /datum/record/crew(name = name, character_appearance = mugshot.picture.picture_image)
 
+	investigate_log("[key_name(user)] created a new record: \"[name]\".", INVESTIGATE_RECORDS)
 	balloon_alert(user, "record created")
 	playsound(src, 'sound/machines/terminal/terminal_insert_disc.ogg', 70, TRUE)
 

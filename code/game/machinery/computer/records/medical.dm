@@ -93,6 +93,8 @@
 	if(.)
 		return
 
+	var/mob/user = ui.user
+
 	var/datum/record/crew/target
 	if(params["crew_ref"])
 		target = locate(params["crew_ref"]) in GLOB.manifest.general
@@ -108,6 +110,7 @@
 				return FALSE
 
 			var/datum/medical_note/new_note = new(usr.name, content, round_timestamp())
+			investigate_log("[user] added a medical note to record: \"[target]\": \"[content]\".", INVESTIGATE_RECORDS)
 			while(length(target.medical_notes) > 2)
 				target.medical_notes.Cut(1, 2)
 
@@ -120,6 +123,7 @@
 			if(!old_note)
 				return FALSE
 
+			investigate_log("[user] deleted a medical note from record: \"[target]\": \"[old_note.content]\".", INVESTIGATE_RECORDS)
 			target.medical_notes -= old_note
 			qdel(old_note)
 
@@ -130,6 +134,7 @@
 			if(!physical_status || !(physical_status in PHYSICAL_STATUSES))
 				return FALSE
 
+			investigate_log("[user] has changed the physical status of record: \"[target]\" from \"[target.physical_status]\" to \"[physical_status]\".", INVESTIGATE_RECORDS)
 			target.physical_status = physical_status
 			if(physical_status != PHYSICAL_DECEASED)
 				target.cause_of_death = null
@@ -141,6 +146,7 @@
 			if(!mental_status || !(mental_status in MENTAL_STATUSES))
 				return FALSE
 
+			investigate_log("[user] has changed the mental status of record: \"[target]\" from \"[target.mental_status]\" to \"[mental_status]\".", INVESTIGATE_RECORDS)
 			target.mental_status = mental_status
 
 			return TRUE
@@ -149,6 +155,7 @@
 			var/death_text = reject_bad_name(params["cause"], allow_numbers = TRUE, max_length = MAX_DESC_LEN, strict = TRUE, cap_after_symbols = FALSE)
 			if(!death_text)
 				return FALSE
+			investigate_log("[user] has changed the cause of death of record: \"[target]\" from \"[target.cause_of_death]\" to \"[death_text]\".", INVESTIGATE_RECORDS)
 			target.cause_of_death = death_text
 			return TRUE
 
@@ -160,6 +167,8 @@
 					break
 			if(!chosen_path)
 				return FALSE
+			var/new_blood_type = params["blood_type"]
+			investigate_log("[user] has changed the blood type of record: \"[target]\" from \"[initial(target.blood_type:name)]\" to \"[new_blood_type]\".", INVESTIGATE_RECORDS)
 			target.blood_type = chosen_path
 			return TRUE
 

@@ -1080,6 +1080,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_status_picture" = "handle_agent_set_status_picture",
 		"read_security_records" = "handle_agent_read_security_records",
 		"read_medical_records" = "handle_agent_read_medical_records",
+		"set_wanted_status" = "handle_agent_set_wanted_status",
+		"set_security_note" = "handle_agent_set_security_note",
+		"add_medical_note" = "handle_agent_add_medical_note",
 	)
 	return action_handlers[action_type]
 
@@ -1119,7 +1122,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["target_ref"]
 	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
 		return action["door_ref"]
-	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records"))
+	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records", "set_wanted_status", "set_security_note", "add_medical_note"))
 		return action["console_ref"]
 	return null
 
@@ -1644,6 +1647,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_status_picture" = list("console_ref", "picture"),
 		"read_security_records" = list("console_ref"),
 		"read_medical_records" = list("console_ref"),
+		"set_wanted_status" = list("console_ref", "record_ref", "status"),
+		"set_security_note" = list("console_ref", "record_ref", "note"),
+		"add_medical_note" = list("console_ref", "record_ref", "note"),
 	)
 	/// Optional per-action extras; anything outside required+optional is still rejected.
 	var/static/list/optional_fields = list(
@@ -1685,6 +1691,16 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				return FALSE
 		else if(field == "state" && (!isnum(action[field]) || !(action[field] in list(FALSE, TRUE))))
 			return FALSE
+		// Record write payloads: the wire enum and note text are re-validated here (defense in depth)
+		// even though the agent validates them too; handlers apply the authoritative sanitisation.
+		else if(field == "status")
+			if(!istext(action[field]) || !length_char(action[field]) || length_char(action[field]) > 64)
+				return FALSE
+		else if(field == "note")
+			// 500 mirrors the record-note wire cap (docs/protocol.md); empty notes are legal
+			// (an empty security note clears the record, per the frozen contract).
+			if(!istext(action[field]) || length_char(action[field]) > 500)
+				return FALSE
 	return TRUE
 
 /datum/controller/subsystem/ai_agent/proc/handle_tick_actions(list/actions)

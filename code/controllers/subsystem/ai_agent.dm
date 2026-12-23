@@ -604,6 +604,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 					state += "syndicate"
 				if(!append_snapshot_entity(snapshot, console, "communications", state, eye, visible_turfs))
 					return snapshot
+			else if(istype(target, /obj/machinery/computer/records))
+				var/obj/machinery/computer/records/records_console = target
+				if(records_console.invisibility > eye.see_invisible)
+					continue
+				var/list/state = records_console_snapshot_state(records_console)
+				if(!append_snapshot_entity(snapshot, records_console, "records_console", state, eye, visible_turfs))
+					return snapshot
 
 	return snapshot
 
@@ -1071,6 +1078,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_emergency_access" = "handle_agent_toggle_emergency_access",
 		"set_status_message" = "handle_agent_set_status_message",
 		"set_status_picture" = "handle_agent_set_status_picture",
+		"read_security_records" = "handle_agent_read_security_records",
+		"read_medical_records" = "handle_agent_read_medical_records",
 	)
 	return action_handlers[action_type]
 
@@ -1110,7 +1119,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["target_ref"]
 	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
 		return action["door_ref"]
-	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture"))
+	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records"))
 		return action["console_ref"]
 	return null
 
@@ -1633,6 +1642,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_emergency_access" = list("console_ref"),
 		"set_status_message" = list("console_ref", "upper_text", "lower_text"),
 		"set_status_picture" = list("console_ref", "picture"),
+		"read_security_records" = list("console_ref"),
+		"read_medical_records" = list("console_ref"),
 	)
 	/// Optional per-action extras; anything outside required+optional is still rejected.
 	var/static/list/optional_fields = list(

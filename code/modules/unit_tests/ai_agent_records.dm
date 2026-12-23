@@ -1,7 +1,10 @@
-/// Read-only records actions: the agent reads the crew manifest through records
-/// consoles. Coverage mirrors ai_agent_shuttle_comms: snapshot entities, payload
-/// shape and sanitisation, caps, console gates (type/syndicate/power/broken),
-/// per-console cooldowns, stale refs, and the dead-AI gate.
+/// Records actions: the agent reads and writes crew records through visible records
+/// consoles. Coverage mirrors ai_agent_shuttle_comms: snapshot entities, payload shape
+/// and sanitisation, caps, console gates (type/syndicate/power/broken), per-console
+/// cooldowns, stale refs, and the dead-AI gate — plus the #188 write matrix:
+/// record_ref targeting/manifest scoping, enum mapping and the arrest-with-crimes rule,
+/// no-op detection (#171 trap), note sanitisation parity with the TGUI paths, the
+/// three-note medical trim, EMP non-gating (frozen #161 decision), and AI-state gates.
 
 // A null batch return means the action gate rejected this tick; record the full gate
 // state as a normal assertion failure instead of crashing on an index runtime.
@@ -280,6 +283,100 @@
 	TEST_ASSERT_EQUAL(controller.handle_agent_read_security_records(list("type" = "read_security_records", "console_ref" = REF(security_console)), 0)["reason"], "dead", "A dead AI's security reads must be rejected")
 	TEST_ASSERT_EQUAL(controller.handle_agent_read_medical_records(list("type" = "read_medical_records", "console_ref" = REF(medical_console)), 0)["reason"], "dead", "A dead AI's medical reads must be rejected")
 	ai.stat = original_stat
+
+	// ---- Record writes (#188) ---------------------------------------------------------
+	// Read rows expose a manifest-scoped record_ref so write actions can target them.
+	controller.action_cooldowns = list()
+	result = read_security(controller, REF(security_console))
+	var/list/ref_row = find_record(result, "security_records", "Ada Law")
+	TEST_ASSERT(!!ref_row && istext(ref_row["record_ref"]) && ref_row["record_ref"] == REF(officer), \
+		"Security rows must expose a manifest-resolvable record_ref: [ref_row ? ref_row["record_ref"] : null]")
+
+	// Happy path: the wire literal maps onto the canonical game status and lands on the record.
+	controller.action_cooldowns = list()
+	var/list/wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(officer), "status" = "discharged"))
+	TEST_ASSERT(wanted_write["ok"], "A wanted-status write must succeed: [wanted_write["reason"]]")
+	TEST_ASSERT_EQUAL(officer.wanted_status, WANTED_DISCHARGED, "The wire enum must map onto the canonical game status string")
+
+	// A repeat of an identical write is a no-op failure that starts no cooldown (#171 trap).
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(officer), "status" = "discharged"))
+	TEST_ASSERT(!wanted_write["ok"], "Repeating an identical wanted status must be reported as a no-op failure")
+	TEST_ASSERT_EQUAL(officer.wanted_status, WANTED_DISCHARGED, "A failed no-op write must not alter the record")
+	TEST_ASSERT(!controller.action_on_cooldown("set_wanted_status", REF(security_console)), "No-op writes must not start a cooldown")
+
+	// Arrest without crimes on file is refused game-side, mirroring the console rule.
+	var/record_before_arrest = volunteer.wanted_status
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(volunteer), "status" = "arrest"))
+	TEST_ASSERT(!wanted_write["ok"], "Arrest must be refused for a record with no crimes on file")
+	TEST_ASSERT_EQUAL(volunteer.wanted_status, record_before_arrest, "A refused arrest write must not alter the record")
+
+	// Unknown wire enum values never reach the record.
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(officer), "status" = "bogus"))
+	TEST_ASSERT(!wanted_write["ok"], "Unknown wanted statuses must be refused")
+
+	// Console pairing and gates mirror the reads: only the matching console type works.
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(medical_console), "record_ref" = REF(officer), "status" = "discharged"))
+	TEST_ASSERT_EQUAL(wanted_write["reason"], "not_available", "Security writes must be refused on medical consoles")
+	controller.action_cooldowns = list()
+	var/list/note_probe = do_action(controller, list("type" = "set_security_note", "console_ref" = REF(medical_console), "record_ref" = REF(officer), "note" = "nope"))
+	TEST_ASSERT_EQUAL(note_probe["reason"], "not_available", "Security note writes must be refused on medical consoles")
+
+	// record_ref resolves only inside the crew manifest: refs to other datums and malformed refs fail closed.
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(camera), "status" = "discharged"))
+	TEST_ASSERT_EQUAL(wanted_write["reason"], "invalid_ref", "Record refs must resolve only inside the crew manifest")
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = "not-a-ref", "status" = "discharged"))
+	TEST_ASSERT_EQUAL(wanted_write["reason"], "invalid_ref", "Malformed record refs must be refused")
+
+	// Security note writes: sanitised replacement, identical repeats are no-ops, empty clears.
+	controller.action_cooldowns = list()
+	var/list/note_write = do_action(controller, list("type" = "set_security_note", "console_ref" = REF(security_console), "record_ref" = REF(officer), "note" = "<b>Updated</b> note"))
+	TEST_ASSERT(note_write["ok"], "A security note write must succeed: [note_write["reason"]]")
+	TEST_ASSERT_EQUAL(officer.security_note, "Updated note", "Security notes must be HTML-stripped on write")
+	controller.action_cooldowns = list()
+	note_write = do_action(controller, list("type" = "set_security_note", "console_ref" = REF(security_console), "record_ref" = REF(officer), "note" = "<b>Updated</b> note"))
+	TEST_ASSERT(!note_write["ok"], "Re-setting an identical security note must be reported as a no-op failure")
+	controller.action_cooldowns = list()
+	note_write = do_action(controller, list("type" = "set_security_note", "console_ref" = REF(security_console), "record_ref" = REF(officer), "note" = ""))
+	TEST_ASSERT(note_write["ok"], "An empty security note must clear the record: [note_write["reason"]]")
+	TEST_ASSERT_EQUAL(officer.security_note, "", "An empty security note write must clear the stored note")
+
+	// Medical note appends mirror the TGUI trim loop and keep only the three most recent notes.
+	controller.action_cooldowns = list()
+	var/list/med_note_write = do_action(controller, list("type" = "add_medical_note", "console_ref" = REF(medical_console), "record_ref" = REF(officer), "note" = "Patient stabilized"))
+	TEST_ASSERT(med_note_write["ok"], "A medical note write must succeed: [med_note_write["reason"]]")
+	TEST_ASSERT(length(officer.medical_notes) <= 3, "Medical notes must be trimmed to the three most recent: [length(officer.medical_notes)]")
+	var/datum/medical_note/latest_note = officer.medical_notes[length(officer.medical_notes)]
+	// reject_bad_name's default cap_at_start capitalises word starts exactly as it does on the TGUI
+	// add_note path (which passes no override either) — parity means the stored text is title-cased.
+	TEST_ASSERT_EQUAL(latest_note.content, "Patient Stabilized", "Stored medical notes must match the TGUI sanitisation result, including reject_bad_name's default cap_at_start")
+
+	// Strict rejection parity with the TGUI path: unusable content is refused without a runtime.
+	controller.action_cooldowns = list()
+	med_note_write = do_action(controller, list("type" = "add_medical_note", "console_ref" = REF(medical_console), "record_ref" = REF(officer), "note" = "..weird"))
+	TEST_ASSERT(!med_note_write["ok"], "Strictly-invalid medical note content must be refused")
+
+	// EMP is deliberately neither gated nor tracked (frozen #161 decision): a scrambled console still accepts writes.
+	security_console.obj_flags |= EMAGGED
+	controller.action_cooldowns = list()
+	wanted_write = do_action(controller, list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(officer), "status" = "arrest"))
+	TEST_ASSERT(wanted_write["ok"], "Writes on an EMP-scrambled console must still succeed (EMP is not tracked): [wanted_write["reason"]]")
+	security_console.obj_flags &= ~EMAGGED
+
+	// Incapacitated and keyed-AI refusals mirror the read guards (direct handler calls).
+	var/was_incapacitated = ai.incapacitated
+	ai.incapacitated = TRUE
+	TEST_ASSERT_EQUAL(controller.handle_agent_set_wanted_status(list("type" = "set_wanted_status", "console_ref" = REF(security_console), "record_ref" = REF(officer), "status" = "discharged"), 0)["reason"], "failed", "An incapacitated AI's writes must be refused")
+	ai.incapacitated = was_incapacitated
+	var/old_key = ai.key
+	ai.key = "records-write-probe"
+	TEST_ASSERT_EQUAL(controller.handle_agent_add_medical_note(list("type" = "add_medical_note", "console_ref" = REF(medical_console), "record_ref" = REF(volunteer), "note" = "Patient stabilized"), 0)["reason"], "disabled", "A keyed AI's writes must be refused")
+	ai.key = old_key
 
 	// Remove the fixture records from the shared manifest so later tests start clean.
 	qdel(officer)

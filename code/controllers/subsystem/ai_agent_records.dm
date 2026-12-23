@@ -114,6 +114,9 @@
 
 /datum/controller/subsystem/ai_agent/proc/serialize_agent_security_record(mob/living/silicon/ai/agent_controlled/ai, datum/record/crew/target)
 	var/list/record = list("name" = agent_record_field(ai, target.name) || "Unknown")
+	// Stable game-side ref for write targeting (#188): the same datum-REF pattern TGUI exposes
+	// as crew_ref and resolves on writes via locate() into GLOB.manifest.general.
+	record["record_ref"] = REF(target)
 	if(isnum(target.age))
 		record["age"] = round(target.age)
 	add_agent_record_field(record, "gender", ai, target.gender)
@@ -142,6 +145,9 @@
 
 /datum/controller/subsystem/ai_agent/proc/serialize_agent_medical_record(mob/living/silicon/ai/agent_controlled/ai, datum/record/crew/target)
 	var/list/record = list("name" = agent_record_field(ai, target.name) || "Unknown")
+	// Stable game-side ref for write targeting (#188): the same datum-REF pattern TGUI exposes
+	// as crew_ref and resolves on writes via locate() into GLOB.manifest.general.
+	record["record_ref"] = REF(target)
 	if(isnum(target.age))
 		record["age"] = round(target.age)
 	add_agent_record_field(record, "gender", ai, target.gender)
@@ -221,6 +227,96 @@
 	var/list/result = agent_action_result("read_medical_records", action_index, TRUE)
 	result["medical_records"] = get_agent_medical_records(ai)
 	return result
+
+/// Shared pre-check for record writes: the AI gates mirror the read handlers exactly, console gating goes through resolve_agent_records_console(), and record_ref resolves only inside GLOB.manifest.general — the same locate-into-manifest pattern TGUI uses for crew_ref. A REF() string is globally locatable, so scoping resolution to the manifest keeps a stray or hostile ref from ever reaching another datum.
+/// Returns an agent_action_result failure, or list("console" = ..., "record" = ...).
+/// Handlers audit via ai.investigate_log (an /atom/proc the subsystem itself cannot call),
+/// making the acting AI mob the log source — stronger attribution than the console src
+/// TGUI writes use; see code/modules/admin/admin_investigate.dm.
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_record_write(mob/living/silicon/ai/agent_controlled/ai, list/action, action_index, action_type, records_type)
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result(action_type, action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result(action_type, action_index, FALSE, "disabled")
+	if(ai.incapacitated || ai.control_disabled)
+		return agent_action_result(action_type, action_index, FALSE, "failed")
+	var/list/resolution = resolve_agent_records_console(action["console_ref"], records_type)
+	if(!resolution["target"])
+		return agent_action_result(action_type, action_index, FALSE, resolution["reason"])
+	var/datum/record/crew/target = locate(action["record_ref"]) in GLOB.manifest.general
+	if(!istype(target))
+		return agent_action_result(action_type, action_index, FALSE, "invalid_ref")
+	return list("console" = resolution["target"], "record" = target)
+
+/// Writer label for audit logs and note authors: real_name when set, falling back to the mob's display name (test/ freshly spawned AIs may not have one).
+/datum/controller/subsystem/ai_agent/proc/agent_record_write_author(mob/living/silicon/ai/agent_controlled/ai)
+	var/author = ai.real_name
+	return length(author) ? author : ai.name
+
+/// Write action: set a crew member's wanted status through a visible security records console.
+/// The wire enum is WANTED_STATUSES() lowercased by the read serializer, so mapping back with
+/// LOWER_TEXT() (the macro — CI's grep check bans the raw proc form) keeps both sides honest.
+/// Arrest requires at least one crime on file, mirroring the TGUI set_wanted path exactly, and
+/// identical writes are no-ops via the shared write-state helpers from #191 (#171 trap: a repeated
+/// unchanged write reports failed and starts no cooldown).
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_wanted_status(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/list/precheck = resolve_agent_record_write(ai, action, action_index, "set_wanted_status", /obj/machinery/computer/records/security)
+	if(isnull(precheck["record"]))
+		return precheck
+	var/datum/record/crew/target = precheck["record"]
+	var/new_status = null
+	for(var/status in WANTED_STATUSES())
+		if(LOWER_TEXT(status) == action["status"])
+			new_status = status
+			break
+	if(!new_status || (new_status == WANTED_ARREST && !length(target.crimes)))
+		return agent_action_result("set_wanted_status", action_index, FALSE, "failed")
+	var/old_status = target.wanted_status
+	var/list/before = target.write_state_snapshot()
+	target.wanted_status = new_status
+	if(target.write_state_matches(before))
+		return agent_action_result("set_wanted_status", action_index, FALSE, "failed")
+	update_matching_security_huds(target.name)
+	ai.investigate_log("[target.name] had its wanted status set from [old_status] to [new_status].", INVESTIGATE_RECORDS)
+	return agent_action_result("set_wanted_status", action_index, TRUE)
+
+/// Write action: replace a crew member's security note through a visible security records console.
+/// Sanitisation mirrors the read serializer (HTML/control characters stripped, trimmed to AI_AGENT_RECORD_TEXT_LIMIT); an empty or unusable note clears the existing note per the frozen contract. Identical writes are no-ops (#171 trap).
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_security_note(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/list/precheck = resolve_agent_record_write(ai, action, action_index, "set_security_note", /obj/machinery/computer/records/security)
+	if(isnull(precheck["record"]))
+		return precheck
+	var/datum/record/crew/target = precheck["record"]
+	var/note = trim(istext(action["note"]) ? ai.sanitize_agent_text(action["note"], AI_AGENT_RECORD_TEXT_LIMIT) : "")
+	var/old_note = target.security_note
+	var/list/before = target.write_state_snapshot()
+	target.security_note = note
+	if(target.write_state_matches(before))
+		return agent_action_result("set_security_note", action_index, FALSE, "failed")
+	ai.investigate_log("has changed the security note of record: \"[target.name]\" from \"[old_note]\" to \"[note]\".", INVESTIGATE_RECORDS)
+	return agent_action_result("set_security_note", action_index, TRUE)
+
+/// Write action: append a medical note through a visible medical records console. Sanitisation mirrors the TGUI add_note path exactly (reject_bad_name strict with allow_numbers), except for the stricter 500-code-point wire cap, and each record keeps only its three most recent notes. Agent-path writes are investigate_log'ed with AI attribution — closing the gap where medical writes were logged nowhere (#161); the shared TGUI path stays untouched per the ai_agent-only scoping rule.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_add_medical_note(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/list/precheck = resolve_agent_record_write(ai, action, action_index, "add_medical_note", /obj/machinery/computer/records/medical)
+	if(isnull(precheck["record"]))
+		return precheck
+	var/datum/record/crew/target = precheck["record"]
+	var/content = reject_bad_name(action["note"], allow_numbers = TRUE, max_length = AI_AGENT_RECORD_TEXT_LIMIT, strict = TRUE, cap_after_symbols = FALSE)
+	if(!content)
+		return agent_action_result("add_medical_note", action_index, FALSE, "failed")
+	var/list/before = target.write_state_snapshot()
+	while(length(target.medical_notes) > 2)
+		target.medical_notes.Cut(1, 2)
+	var/datum/medical_note/appended = new(agent_record_write_author(ai), content, round_timestamp())
+	target.medical_notes += appended
+	if(target.write_state_matches(before))
+		return agent_action_result("add_medical_note", action_index, FALSE, "failed")
+	ai.investigate_log("has appended the medical note on record: \"[target.name]\": \"[content]\".", INVESTIGATE_RECORDS)
+	return agent_action_result("add_medical_note", action_index, TRUE)
 
 #undef AI_AGENT_MAX_RECORDS
 #undef AI_AGENT_MAX_RECORD_ITEMS

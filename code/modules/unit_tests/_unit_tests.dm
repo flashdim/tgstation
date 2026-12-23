@@ -110,6 +110,7 @@
 #include "ai_agent_lifecycle.dm"
 #include "ai_agent_navigation.dm"
 #include "ai_agent_pda.dm"
+#include "ai_agent_record_state.dm"
 #include "ai_agent_records.dm"
 #include "ai_agent_shuttle_comms.dm"
 #include "ai_agent_smoke.dm"

@@ -1209,8 +1209,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 
 /// Additive airlock observations for the snapshot, emitted beside the open/closed/bolted/electrified trio.
 /// These are observations only: every door action revalidates game state at dispatch, so a missing or stale
-/// tag never grants capability and an absent one is not evidence of anything.
-/datum/controller/subsystem/ai_agent/proc/get_airlock_observation_tags(obj/machinery/door/airlock)
+/// tag never grants capability and an absent one is not evidence of anything. The parameter is deliberately
+/// untyped and re-declared as a local: the CI analyzers (DreamChecker, OpenDream) resolve a deep typed argument
+/// path to its parent type (/obj/machinery/door), which hides airlock-only members such as aiControlDisabled.
+/datum/controller/subsystem/ai_agent/proc/get_airlock_observation_tags(target_door)
+	var/obj/machinery/door/airlock/airlock = target_door
+	if(!istype(airlock))
+		return list()
 	var/list/tags = list()
 	if(airlock.welded)
 		tags += "welded"

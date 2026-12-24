@@ -1009,7 +1009,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(!response.errored && response.status_code == 200 && istext(response.body) && length(response.body) <= 65536)
 		try
 			var/list/body = json_decode(response.body)
-			if(islist(body) && ((length(body) == 3) || (length(body) == 4 && "error" in body)) && \
+			if(islist(body) && ((length(body) == 3) || (length(body) == 4 && ("error" in body))) && \
 				body["version"] == 1 && isnum(body["tick_id"]) && body["tick_id"] > 0 && body["tick_id"] == in_flight_tick_id)
 				actions = body["actions"]
 				valid = islist(actions)

@@ -1003,11 +1003,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return
 	var/valid = FALSE
 	var/list/actions
+	// Additive observability key (TickResponse.error, agent protocol v1): the kind of a degraded generation
+	// the agent accepted but could not fulfill. Only a text kind is captured; malformed values are ignored.
+	var/degraded_kind
 	if(!response.errored && response.status_code == 200 && istext(response.body) && length(response.body) <= 65536)
 		try
 			var/list/body = json_decode(response.body)
-			if(islist(body) && length(body) == 3 && body["version"] == 1 && \
-				isnum(body["tick_id"]) && body["tick_id"] > 0 && body["tick_id"] == in_flight_tick_id)
+			if(islist(body) && ((length(body) == 3) || (length(body) == 4 && ("error" in body))) && \
+				body["version"] == 1 && isnum(body["tick_id"]) && body["tick_id"] > 0 && body["tick_id"] == in_flight_tick_id)
 				actions = body["actions"]
 				valid = islist(actions)
 				if(valid)
@@ -1015,6 +1018,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 						if(!islist(actions[action_index]))
 							valid = FALSE
 							break
+					var/response_error = body["error"]
+					if(valid && istype(response_error, /list) && istext(response_error["kind"]))
+						degraded_kind = response_error["kind"]
 		catch
 			valid = FALSE
 	if(!valid)
@@ -1031,6 +1037,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	personality_presets_pending = FALSE
 	last_tick_response_at = world.time
 	last_tick_response_id = in_flight_tick_id
+	// Observability only (tgstation#195, agent tgstation-agent#223): a degraded generation is logged here so
+	// game logs can tell it apart from silence. Nothing below may branch on this key — dispatch, retry, and
+	// lock behavior stay identical, and the agent retains failed inputs and regenerates them itself. Empty
+	// actions without an error means a deliberate quiet tick, which is normal.
+	if(degraded_kind)
+		log_game("AI agent reported a degraded generation ([degraded_kind]) for tick [in_flight_tick_id].")
 	// Receipt acknowledges the event batch even if the AI became unable to act while waiting.
 	var/mob/living/silicon/ai/agent_controlled/batch_ai = in_flight_ai
 	var/batch_generation = in_flight_generation

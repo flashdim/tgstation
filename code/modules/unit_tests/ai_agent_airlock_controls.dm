@@ -4,9 +4,9 @@
 /obj/machinery/door/airlock/instant/test_hack_recorder
 	var/hack_requests = 0
 
-	hack(mob/user)
-		hack_requests++
-		aiHacking = TRUE
+/obj/machinery/door/airlock/instant/test_hack_recorder/hack(mob/user)
+	hack_requests++
+	aiHacking = TRUE
 
 /datum/unit_test/ai_agent_airlock_controls
 

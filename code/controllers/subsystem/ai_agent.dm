@@ -589,6 +589,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 					state += "bolted"
 				if(airlock.isElectrified())
 					state += "electrified"
+				state += get_airlock_observation_tags(airlock)
 				if(!append_snapshot_entity(snapshot, airlock, "airlock", state, eye, visible_turfs))
 					return snapshot
 			else if(istype(target, /obj/machinery/computer/communications))
@@ -1071,6 +1072,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = "handle_agent_toggle_door_open",
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
+		"toggle_door_emergency_access" = "handle_agent_toggle_door_emergency_access",
+		"hack_airlock_control" = "handle_agent_hack_airlock_control",
 		"toggle_camera_light" = "handle_agent_toggle_camera_light",
 		"toggle_sensors" = "handle_agent_toggle_sensors",
 		"call_emergency_shuttle" = "handle_agent_call_emergency_shuttle",
@@ -1120,7 +1123,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["mob_ref"]
 	if(action_type in list("jump_to_camera", "examine", "take_picture"))
 		return action["target_ref"]
-	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
+	if(is_door_control_action(action_type))
 		return action["door_ref"]
 	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records", "set_wanted_status", "set_security_note", "add_medical_note"))
 		return action["console_ref"]
@@ -1195,6 +1198,93 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	log_game(message)
 	message_admins(message)
 	return agent_action_result("set_door_electrified", action_index, TRUE)
+
+/// Door actions cool per door plus one shared global door-control cooldown. Kept as a single list so the
+/// dispatch checks cannot drift from action_cooldown_target() when a door action is added (#67 extends it).
+/datum/controller/subsystem/ai_agent/proc/is_door_control_action(action_type)
+	return action_type in list(
+		"toggle_door_open", "toggle_door_bolt", "set_door_electrified",
+		"toggle_door_emergency_access", "hack_airlock_control",
+	)
+
+/// Additive airlock observations for the snapshot, emitted beside the open/closed/bolted/electrified trio.
+/// These are observations only: every door action revalidates game state at dispatch, so a missing or stale
+/// tag never grants capability and an absent one is not evidence of anything. The parameter is deliberately
+/// untyped and re-declared as a local: the CI analyzers (DreamChecker, OpenDream) resolve a deep typed argument
+/// path to its parent type (/obj/machinery/door), which hides airlock-only members such as aiControlDisabled.
+/datum/controller/subsystem/ai_agent/proc/get_airlock_observation_tags(target_door)
+	var/obj/machinery/door/airlock/airlock = target_door
+	if(!istype(airlock))
+		return list()
+	var/list/tags = list()
+	if(airlock.welded)
+		tags += "welded"
+	if(airlock.emergency)
+		tags += "emergency_access"
+	if(!airlock.hasPower() || airlock.isAllPowerCut())
+		tags += "no_power"
+	if(airlock.aiControlDisabled == AI_WIRE_DISABLED)
+		tags += "ai_control_disabled"
+	else if(airlock.aiControlDisabled == AI_WIRE_HACKED)
+		tags += "ai_control_hacked"
+	if(airlock.aiHacking)
+		tags += "hacking_in_progress"
+	return tags
+
+/// Shared revalidation for the advanced airlock controls: ref resolution (which covers type, visibility and
+/// a live AI) plus EMAGGED and machine power. Hackability is left to each handler because it depends on which
+/// state the AI control wire is in. Denials use not_available so the model can distinguish "this door cannot
+/// do this right now" from a game path that refused unexpectedly (failed).
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_airlock_advanced(door_ref)
+	var/list/resolution = resolve_action_target(door_ref, /obj/machinery/door/airlock)
+	if(!resolution["target"])
+		return resolution
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	if(ai.incapacitated || ai.control_disabled || !ai.can_interact_with(airlock))
+		return list("reason" = "failed")
+	if((airlock.obj_flags & EMAGGED) || !airlock.hasPower())
+		return list("reason" = "not_available")
+	return resolution
+
+/// Per-airlock emergency access override (#67). Mirrors AICtrlShiftClick, the path a client AI uses; welded
+/// state and machine power are revalidated here because v1's plain door resolver checks neither. The pre/post
+/// comparison keeps a refused toggle from starting a cooldown.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_door_emergency_access(list/action, action_index)
+	var/list/resolution = resolve_agent_airlock_advanced(action["door_ref"])
+	if(!resolution["target"])
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, resolution["reason"])
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	if(airlock.welded || !airlock.canAIControl(ai))
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, "not_available")
+	var/was_emergency = airlock.emergency
+	airlock.AICtrlShiftClick(agent_ai)
+	if(airlock.emergency == was_emergency)
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, "failed")
+	var/message = "[key_name(agent_ai)] [was_emergency ? "cleared" : "set"] emergency access on [airlock]."
+	log_game(message)
+	message_admins(message)
+	return agent_action_result("toggle_door_emergency_access", action_index, TRUE)
+
+/// Begin repairing an airlock whose AI control wire was cut (#67). The game's hack() is declared with
+/// `set waitfor = 0`, so it returns immediately and runs its staged ~50 s sequence itself: this result
+/// reports dispatch acceptance only, and completion is observed through the snapshot tags. Welded state is
+/// deliberately not a denial here because the game's own hack path does not consult it.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_hack_airlock_control(list/action, action_index)
+	var/list/resolution = resolve_agent_airlock_advanced(action["door_ref"])
+	if(!resolution["target"])
+		return agent_action_result("hack_airlock_control", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	// canAIHack() covers an intact control wire, firewall-protected (cult) doors and cut power.
+	if(!airlock.canAIHack())
+		return agent_action_result("hack_airlock_control", action_index, FALSE, "not_available")
+	if(airlock.aiHacking)
+		// Already in flight: nothing new was dispatched, so this must not start another cooldown either.
+		return agent_action_result("hack_airlock_control", action_index, FALSE, "not_available")
+	airlock.hack(agent_ai)
+	log_game("[key_name(agent_ai)] began hacking airlock control on [airlock].")
+	return agent_action_result("hack_airlock_control", action_index, TRUE)
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_say_radio(list/action, action_index)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
@@ -1638,6 +1728,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"toggle_door_open" = list("door_ref"),
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),
+		"toggle_door_emergency_access" = list("door_ref"),
+		"hack_airlock_control" = list("door_ref"),
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
 		"call_emergency_shuttle" = list("reason"),
@@ -1737,7 +1829,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				"reason" = "invalid_args",
 			)
 		else if(action_on_cooldown(action_type, action_cooldown_target(action, action_type)) || \
-			((action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified")) && \
+			(is_door_control_action(action_type) && \
 			(action_on_cooldown("door_control", action["door_ref"]) || action_on_cooldown("door_control", null))))
 			result = list(
 				"action_index" = action_index - 1,
@@ -1751,7 +1843,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				return null
 			if(islist(result) && result["ok"])
 				start_action_cooldown(action_type, action_cooldown_target(action, action_type), AI_AGENT_ACTION_COOLDOWN)
-				if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
+				if(is_door_control_action(action_type))
 					start_action_cooldown("door_control", action["door_ref"], AI_AGENT_DOOR_ACTION_COOLDOWN)
 					start_action_cooldown("door_control", null, AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN)
 		results += list(result)

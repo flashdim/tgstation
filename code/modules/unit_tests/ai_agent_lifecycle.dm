@@ -798,6 +798,35 @@
 	TEST_ASSERT_EQUAL(controller.last_tick_response_id, 1, "Oversized responses must acknowledge the tick")
 	TEST_ASSERT_EQUAL(length(controller.pending_action_results), 3, "Only the first three actions should be dispatched")
 	TEST_ASSERT_EQUAL(controller.pending_action_results[3]["type"], "third", "Actions must be dispatched in order")
+	// Degraded-generation observability (tgstation#195): TickResponse.error envelopes are valid successful
+	// ticks — logged for operators but invisible to dispatch/retry/backoff. Unknown extra keys stay invalid
+	// (see bodies above); only the additive "error" key is tolerated, and a malformed error value must never
+	// turn a tick into a new failure mode.
+	var/pre_degraded_failures = controller.failures
+	for(var/kind in list("context_budget_exceeded", "generation_deadline", "provider_timeout", "provider_error", "a_future_kind"))
+		controller.next_request_time = 0
+		controller.next_tick_id = 1
+		controller.fire()
+		request = controller.in_flight_request
+		request.complete = TRUE
+		request._raw_response = json_encode(list("status_code" = 200, "body" = "{\"version\":1,\"tick_id\":1,\"actions\":\[],\"error\":{\"kind\":\"[kind]\"}}", "headers" = list()))
+		controller.fire()
+		TEST_ASSERT_NULL(controller.in_flight_request, "Degraded-generation responses must release the request lock")
+		TEST_ASSERT_EQUAL(controller.last_tick_response_id, 1, "A degraded generation still acknowledges its tick")
+		TEST_ASSERT_EQUAL(controller.retry_delay, 1 SECONDS, "A degraded generation must not back off; the agent regenerates failed inputs itself")
+	TEST_ASSERT_EQUAL(controller.failures, pre_degraded_failures, "A degraded generation is not a transport failure")
+	for(var/malformed in list("{\"version\":1,\"tick_id\":1,\"actions\":\[],\"error\":\"provider_timeout\"}", "{\"version\":1,\"tick_id\":1,\"actions\":\[],\"error\":{}}"))
+		controller.next_request_time = 0
+		controller.next_tick_id = 1
+		controller.fire()
+		request = controller.in_flight_request
+		request.complete = TRUE
+		request._raw_response = json_encode(list("status_code" = 200, "body" = malformed, "headers" = list()))
+		controller.fire()
+		TEST_ASSERT_NULL(controller.in_flight_request, "Malformed error payloads must release the request lock")
+		TEST_ASSERT_EQUAL(controller.last_tick_response_id, 1, "Malformed error payloads still acknowledge their tick")
+		TEST_ASSERT_EQUAL(controller.retry_delay, 1 SECONDS, "Malformed error payloads must not back off either")
+	TEST_ASSERT_EQUAL(controller.failures, pre_degraded_failures, "Malformed error payloads must not be reported as failures")
 
 /datum/unit_test/ai_agent_action_dispatch
 	var/agent_said_message

@@ -2323,28 +2323,16 @@
 	air_alarm.area_danger = FALSE
 	TEST_ASSERT(!length(controller.snapshot_alarm_state(air_alarm)), "Safe air alarms must not report warnings")
 
+	// #70 moved fire alarm panels out of the generic alarm channel into their own `fire_alarm` entity kind; the
+	// additive tag reporting (including the legacy `fire` definition) is covered by ai_agent_fire_alarms.dm. This
+	// block pins only that the migration happened: the legacy proc stays silent for them even when the area burns.
 	var/area/fire_area = fire_alarm.my_area
 	var/original_fire = fire_area.fire
+	TEST_ASSERT(!controller.is_snapshot_alarm(fire_alarm), "Fire alarm panels must leave the generic snapshot alarm channel (#70)")
 	fire_area.fire = TRUE
-	fire_alarm.machine_stat = 0
-	fire_alarm.panel_open = FALSE
-	var/list/active_fire = controller.snapshot_alarm_state(fire_alarm)
-	fire_alarm.machine_stat = NOPOWER
-	var/list/unpowered_fire = controller.snapshot_alarm_state(fire_alarm)
-	fire_alarm.machine_stat = 0
-	fire_alarm.panel_open = TRUE
-	var/list/open_panel_fire = controller.snapshot_alarm_state(fire_alarm)
-	fire_alarm.panel_open = FALSE
-	fire_alarm.obj_flags |= EMAGGED
-	var/list/emagged_fire = controller.snapshot_alarm_state(fire_alarm)
-	fire_alarm.obj_flags &= ~EMAGGED
-	var/list/restored_fire = controller.snapshot_alarm_state(fire_alarm)
+	var/list/migrated_fire = controller.snapshot_alarm_state(fire_alarm)
 	fire_area.fire = original_fire
-	TEST_ASSERT("fire" in active_fire, "A displayed fire warning must be reported")
-	TEST_ASSERT(!length(unpowered_fire), "Unpowered fire alarms must not report warnings")
-	TEST_ASSERT(!length(open_panel_fire), "Open fire alarm panels must hide warnings")
-	TEST_ASSERT(!length(emagged_fire), "Emagged fire alarm displays must override area fire warnings")
-	TEST_ASSERT("fire" in restored_fire, "An available fire alarm must report warnings again")
+	TEST_ASSERT(!length(migrated_fire), "The legacy alarm proc must not report fire warnings after the migration")
 
 /datum/unit_test/ai_agent_snapshot_entity_limit
 

@@ -122,7 +122,13 @@
 	// Tag reporting behind the fire_alarm kind: additive, per-device, with the legacy `fire` definition kept.
 	alarm_panel.obj_flags &= ~EMAGGED
 	ensure_serviceable(alarm_panel)
+	// Both area flags must be reset explicitly: the toggle section above left fire_detect flipped (its default on
+	// /area is TRUE), and alarm() activated every firedoor source in the area during the happy-path trigger, so a
+	// bare fire = FALSE would leave active_firelocks set and leak tags into the idle assertion.
+	alarm_area.fire_detect = TRUE
 	alarm_area.fire = FALSE
+	for(var/obj/machinery/door/firedoor/firelock in alarm_area.firedoors)
+		firelock.remove_as_source()
 	var/idle_tags = controller.get_fire_alarm_observation_tags(alarm_panel)
 	TEST_ASSERT(length(idle_tags) == 0, "A powered, detecting panel in a calm area must report no tags so clients can tell idle from inoperable")
 

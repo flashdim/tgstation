@@ -5,12 +5,15 @@
 
 /datum/unit_test/ai_agent_fire_alarms
 
-/// Allocated panels have no APC to keep them powered like a station fixture would, so these assertions force a known
-/// machine state rather than inherit whatever the test map happens to provide. is_operational is what alarm(), reset()
-/// and the wire-cut guards consult in-game; NOPOWER is cleared alongside it because resolve merges both signals.
-/datum/unit_test/ai_agent_fire_alarms/proc/ensure_powered(obj/machinery/firealarm/alarm_panel)
+/// Allocated panels get neither an APC nor map placement, so these assertions force a known machine state rather
+/// than inherit whatever the test map happens to provide. is_operational is what alarm(), reset() and the wire-cut
+/// guards consult in-game; NOPOWER is cleared alongside it because resolve merges both signals; buildstage must be
+/// restored to SECURED because Initialize(mapload = FALSE) — every unit-test allocation path — starts panels as
+/// FIRE_ALARM_BUILD_NO_CIRCUIT, which the resolver correctly rejects before any handler runs.
+/datum/unit_test/ai_agent_fire_alarms/proc/ensure_serviceable(obj/machinery/firealarm/alarm_panel)
 	alarm_panel.machine_stat &= ~NOPOWER
 	alarm_panel.is_operational = TRUE
+	alarm_panel.buildstage = FIRE_ALARM_BUILD_SECURED
 
 /datum/unit_test/ai_agent_fire_alarms/Run()
 	allocate(/datum/ai_agent_test_config_guard)
@@ -26,7 +29,7 @@
 	var/datum/camerachunk/chunk = SScameras.generate_chunk(core_turf.x, core_turf.y, core_turf.z)
 	chunk.update()
 	var/obj/machinery/firealarm/alarm_panel = allocate(/obj/machinery/firealarm, core_turf)
-	ensure_powered(alarm_panel)
+	ensure_serviceable(alarm_panel)
 	TEST_ASSERT(ai.can_see(alarm_panel), "The test AI must have camera coverage of the fire alarm panel")
 	var/area/alarm_area = alarm_panel.my_area
 	TEST_ASSERT(alarm_area, "The allocated panel must bind to an area for trigger and detection assertions")
@@ -87,7 +90,7 @@
 	// Unpowered or non-operational panels reject all three actions at resolve time.
 	controller.action_cooldowns = list()
 	alarm_panel.can_reset = TRUE
-	ensure_powered(alarm_panel)
+	ensure_serviceable(alarm_panel)
 	alarm_panel.is_operational = FALSE
 	var/list/unpowered_results = controller.handle_tick_actions(list(
 		list("type" = "trigger_fire_alarm", "device_ref" = REF(alarm_panel)),
@@ -100,7 +103,7 @@
 
 	// EMAGGED panels refuse AI-initiated toggles; trigger/reset carry no such guard, matching attack_ai's split.
 	controller.action_cooldowns = list()
-	ensure_powered(alarm_panel)
+	ensure_serviceable(alarm_panel)
 	alarm_panel.obj_flags |= EMAGGED
 	var/list/emag_results = controller.handle_tick_actions(list(
 		list("type" = "set_fire_alarm_auto_detect", "device_ref" = REF(alarm_panel), "state" = TRUE),
@@ -118,7 +121,7 @@
 
 	// Tag reporting behind the fire_alarm kind: additive, per-device, with the legacy `fire` definition kept.
 	alarm_panel.obj_flags &= ~EMAGGED
-	ensure_powered(alarm_panel)
+	ensure_serviceable(alarm_panel)
 	alarm_area.fire = FALSE
 	var/idle_tags = controller.get_fire_alarm_observation_tags(alarm_panel)
 	TEST_ASSERT(length(idle_tags) == 0, "A powered, detecting panel in a calm area must report no tags so clients can tell idle from inoperable")
@@ -143,5 +146,5 @@
 	TEST_ASSERT("no_power" in dead_tags, "A non-operational panel must still carry the no_power tag")
 
 	// The generic emergency kind must no longer claim panels: they migrated to fire_alarm entities in #70.
-	ensure_powered(alarm_panel)
+	ensure_serviceable(alarm_panel)
 	TEST_ASSERT(!controller.is_snapshot_alarm(alarm_panel), "Fire alarm panels must leave the generic alarm snapshot path for the dedicated kind")

@@ -592,6 +592,16 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				state += get_airlock_observation_tags(airlock)
 				if(!append_snapshot_entity(snapshot, airlock, "airlock", state, eye, visible_turfs))
 					return snapshot
+			else if(istype(target, /obj/machinery/firealarm))
+				var/obj/machinery/firealarm/alarm_panel = target
+				if(alarm_panel.invisibility > eye.see_invisible)
+					continue
+				// Emitted even when healthy and idle (empty state list): trigger/reset device_refs must resolve
+				// against the latest snapshot, so a quiet panel still appears as a fire_alarm entity — protocol.md
+				// asks for this per-device reporting instead of dropping all state for dead panels.
+				var/list/state = get_fire_alarm_observation_tags(alarm_panel)
+				if(!append_snapshot_entity(snapshot, alarm_panel, "fire_alarm", state, eye, visible_turfs))
+					return snapshot
 			else if(istype(target, /obj/machinery/computer/communications))
 				var/obj/machinery/computer/communications/console = target
 				if(console.invisibility > eye.see_invisible)
@@ -616,19 +626,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	return snapshot
 
 /datum/controller/subsystem/ai_agent/proc/is_snapshot_alarm(atom/target)
-	return istype(target, /obj/machinery/firealarm) || \
-		istype(target, /obj/machinery/airalarm) || \
+	// Fire alarm panels left this set in #70: they report as their own `fire_alarm` entity kind in
+	// build_tick_snapshot so action refs resolve against a dedicated channel instead of the generic one.
+	return istype(target, /obj/machinery/airalarm) || \
 		istype(target, /obj/machinery/power/apc)
 
 /datum/controller/subsystem/ai_agent/proc/snapshot_alarm_state(atom/target)
 	var/list/state = list()
-	if(istype(target, /obj/machinery/firealarm))
-		var/obj/machinery/firealarm/fire_alarm = target
-		if(fire_alarm.panel_open || (fire_alarm.machine_stat & NOPOWER) || (fire_alarm.obj_flags & EMAGGED))
-			return state
-		if(fire_alarm.my_area?.fire || LAZYLEN(fire_alarm.my_area?.active_firelocks))
-			state += "fire"
-	else if(istype(target, /obj/machinery/airalarm))
+	if(istype(target, /obj/machinery/airalarm))
 		var/obj/machinery/airalarm/air_alarm = target
 		if(air_alarm.panel_open || (air_alarm.machine_stat & (NOPOWER|BROKEN)) || air_alarm.shorted)
 			return state
@@ -1098,6 +1103,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_wanted_status" = "handle_agent_set_wanted_status",
 		"set_security_note" = "handle_agent_set_security_note",
 		"add_medical_note" = "handle_agent_add_medical_note",
+		"trigger_fire_alarm" = "handle_agent_trigger_fire_alarm",
+		"reset_fire_alarm" = "handle_agent_reset_fire_alarm",
+		"set_fire_alarm_auto_detect" = "handle_agent_set_fire_alarm_auto_detect",
 	)
 	return action_handlers[action_type]
 
@@ -1139,6 +1147,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["door_ref"]
 	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records", "set_wanted_status", "set_security_note", "add_medical_note"))
 		return action["console_ref"]
+	if(action_type in list("trigger_fire_alarm", "reset_fire_alarm", "set_fire_alarm_auto_detect"))
+		return action["device_ref"]
 	return null
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_action_disabled(list/action, action_index)
@@ -1243,6 +1253,25 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		tags += "hacking_in_progress"
 	return tags
 
+/// Snapshot observation tags for a fire alarm panel (#70), additive values of the open state list per protocol.md's
+/// "Fire alarm controls" section. The `fire` tag keeps its legacy snapshot_alarm_state definition (area burning or
+/// carrying active firelocks) so clients migrating from the generic alarm kind see continuity; `no_power` merges both
+/// power signals ("unpowered or non-operational"); absent `auto_detect_off` means detection is on, which is the
+/// default. Pure observations: DM remains authoritative at dispatch and revalidates everything there.
+/datum/controller/subsystem/ai_agent/proc/get_fire_alarm_observation_tags(target_panel)
+	var/obj/machinery/firealarm/alarm_panel = target_panel
+	if(!istype(alarm_panel))
+		return list()
+	var/list/tags = list()
+	var/area/alarm_area = alarm_panel.my_area
+	if(alarm_area?.fire || LAZYLEN(alarm_area?.active_firelocks))
+		tags += "fire"
+	if((alarm_panel.machine_stat & NOPOWER) || !(alarm_panel.is_operational))
+		tags += "no_power"
+	if(alarm_area && !alarm_area.fire_detect)
+		tags += "auto_detect_off"
+	return tags
+
 /// Shared revalidation for the advanced airlock controls: ref resolution (which covers type, visibility and
 /// a live AI) plus EMAGGED and machine power. Hackability is left to each handler because it depends on which
 /// state the AI control wire is in. Denials use not_available so the model can distinguish "this door cannot
@@ -1297,6 +1326,82 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	airlock.hack(agent_ai)
 	log_game("[key_name(agent_ai)] began hacking airlock control on [airlock].")
 	return agent_action_result("hack_airlock_control", action_index, TRUE)
+
+/// Resolve a fire alarm panel reference shared by the three #70 actions (#39's contract). Mirrors
+/// resolve_agent_airlock_advanced: type, visibility and AI liveness come from resolve_action_target, reachability
+/// and the AI-side refusals are rechecked here, and power plus construction state join the gate because v1 device
+/// resolvers checked neither. is_operational is what alarm(), reset() and the wire-cut guards consult in-game; the
+/// machine_stat NOPOWER bit is OR'd in because a freshly cut panel can lag that stat update for one frame while
+/// still reporting operational. A bound area is mandatory: every game path below dereferences my_area
+/// unconditionally, so resolving an area-less panel through would turn a clean not_available into a runtime.
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_fire_alarm(device_ref)
+	var/list/resolution = resolve_action_target(device_ref, /obj/machinery/firealarm)
+	if(!resolution["target"])
+		return resolution
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(ai.incapacitated || ai.control_disabled || !ai.can_interact_with(alarm_panel))
+		return list("reason" = "failed")
+	if(!alarm_panel.my_area || (alarm_panel.machine_stat & NOPOWER) || !(alarm_panel.is_operational) || \
+		alarm_panel.buildstage != FIRE_ALARM_BUILD_SECURED)
+		return list("reason" = "not_available")
+	return resolution
+
+/// Trigger the area's manual fire response through alarm(), mirroring attack_hand. The panel's own guards re-run
+/// game-side (is_operational, can_trigger wiring, an already-burning area), so an unexpected refusal here reports
+/// `failed` and dispatch starts no cooldown for it. Success is verified by the MANUAL fault stamp alarm() writes
+/// last: repeated pulls stay legal in-game — alarm() has no "already sounding" bail — and simply re-execute after
+/// the per-panel cooldown expires, so a state-flip comparison would mislabel them; soundloop timing is likewise not
+/// consulted because start() defers through timers this synchronous path cannot observe.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_trigger_fire_alarm(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(!alarm_panel.can_trigger)
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, "not_available")
+	alarm_panel.alarm(agent_ai)
+	var/area/alarm_area = alarm_panel.my_area
+	if(alarm_area.fault_status != AREA_FAULT_MANUAL || alarm_area.fault_location != alarm_panel.name)
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, "failed")
+	return agent_action_result("trigger_fire_alarm", action_index, TRUE)
+
+/// Silence the area's response through reset(), mirroring the secondary-click path. Unlike trigger there is nothing
+/// to verify afterwards: once resolve and this proc's can_reset check pass, reset() has no further bail — it always
+/// executes, including on an already-quiet panel (legal in-game), so acceptance here means "the game path ran",
+/// not "a flip happened". Soundloop stop timing is likewise unobservable synchronously.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_reset_fire_alarm(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("reset_fire_alarm", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(!alarm_panel.can_reset)
+		return agent_action_result("reset_fire_alarm", action_index, FALSE, "not_available")
+	alarm_panel.reset(agent_ai)
+	return agent_action_result("reset_fire_alarm", action_index, TRUE)
+
+/// Flip the area's automatic detection through toggle_fire_detect(), the same path AICtrlClick uses, so panel
+/// appearance refreshes and non-manual fault clearing follow the game's own rules. The enable/disable procs flip
+/// unconditionally with no target-value argument, so a request for the value already in effect is refused up front:
+/// protocol.md defines it as a failed result that consumes no cooldown, and dispatching anyway would either corrupt
+/// state or silently do nothing. EMAGGED panels refuse AI-initiated toggles (not_available) exactly like attack_ai;
+/// trigger/reset stay untouched by that guard, mirroring the game's own split between those paths.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_fire_alarm_auto_detect(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, resolution["reason"])
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(alarm_panel.obj_flags & EMAGGED || !alarm_panel.can_toggle_detection)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "not_available")
+	var/area/alarm_area = alarm_panel.my_area
+	var/wanted_state = action["state"] // valid_action_args already constrained this to boolean 0/1.
+	if(alarm_area.fire_detect == wanted_state)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "failed")
+	alarm_panel.toggle_fire_detect(ai)
+	if(alarm_area.fire_detect != wanted_state)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "failed")
+	return agent_action_result("set_fire_alarm_auto_detect", action_index, TRUE)
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_say_radio(list/action, action_index)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
@@ -1742,6 +1847,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_door_electrified" = list("door_ref", "state"),
 		"toggle_door_emergency_access" = list("door_ref"),
 		"hack_airlock_control" = list("door_ref"),
+		"trigger_fire_alarm" = list("device_ref"),
+		"reset_fire_alarm" = list("device_ref"),
+		"set_fire_alarm_auto_detect" = list("device_ref", "state"),
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
 		"call_emergency_shuttle" = list("reason"),

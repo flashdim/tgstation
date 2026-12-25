@@ -108,6 +108,7 @@
 #include "ai_agent_airlock_controls.dm"
 #include "ai_agent_config.dm"
 #include "ai_agent_examine.dm"
+#include "ai_agent_fire_alarms.dm"
 #include "ai_agent_lifecycle.dm"
 #include "ai_agent_navigation.dm"
 #include "ai_agent_pda.dm"

@@ -794,33 +794,32 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"carded" = istype(ai.loc, /obj/item/aicard),
 		"shunted" = ai.shunted,
 	)
+	// Presence checks are explicit null tests, not truthiness: floor_bolts may be FALSE and
+	// radio_frequency may legitimately read 0 — both must still be emitted.
 	var/floor_bolts = serialize_agent_floor_bolts(ai)
-	if(floor_bolts)
+	if(!isnull(floor_bolts))
 		status["floor_bolts"] = floor_bolts
 	var/radio_frequency = serialize_agent_radio_frequency(ai)
-	if(radio_frequency)
+	if(!isnull(radio_frequency))
 		status["radio_frequency"] = radio_frequency
 	var/core_display = serialize_agent_core_display(ai)
-	if(core_display)
+	if(!isnull(core_display))
 		status["core_display"] = core_display
 	var/auto_announce_channel = serialize_agent_auto_announce_channel(ai)
-	if(auto_announce_channel)
+	if(!isnull(auto_announce_channel))
 		status["auto_announce_channel"] = auto_announce_channel
 	return status
 
-/// Present the core's bolted state to the agent as an opaque, version-tolerant token (tgstation-agent#46). The value is
-/// intentionally NOT one of protocol.md v1's frozen booleans ("bolted"/"unbolted"): #46 may extend this field with a new
-/// vocabulary in a future contract revision, and reusing the existing names would make that migration silent.
+/// Present the core's bolted state to the agent as the boolean `status.floor_bolts` (tgstation-agent#46). Off a turf
+/// (carded, etc.) there is no observable anchor state at all: return null so encode_tick_payload omits the field —
+/// per docs/protocol.md an omitted echo means "not observed", never "unchanged".
 /datum/controller/subsystem/ai_agent/proc/serialize_agent_floor_bolts(mob/living/silicon/ai/ai)
-	if(QDELETED(ai))
+	if(QDELETED(ai) || !isturf(ai.loc))
 		return null
-	// The core must be on a turf for its bolts to engage at all; elsewhere the state is undefined (not merely unbolted).
-	if(!isturf(ai.loc))
-		return "anchorless"
-	return ai.is_anchored ? "bolt_locked_a1" : "bolt_released_q7"
+	return ai.is_anchored ? TRUE : FALSE
 
-/// Present the AI's live radio frequency (or its absence) to the agent as an opaque, version-tolerant token. Omitted when
-/// there is no radio to read; like floor_bolts, deliberately not a frozen v1 word so #46 can revise this vocabulary later.
+/// Present the AI's live radio frequency (or its absence) to the agent as `status.radio_frequency`. Emitted only when a
+/// radio exists and reports a numeric frequency; otherwise omitted so agents read it as "not observed".
 /datum/controller/subsystem/ai_agent/proc/serialize_agent_radio_frequency(mob/living/silicon/ai/ai)
 	if(QDELETED(ai))
 		return null
@@ -830,7 +829,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/frequency = core_radio.get_frequency()
 	if(!isnum(frequency))
 		return null
-	return "[frequency]"
+	return frequency
 
 /// Present the AI's current core-screen setting to the agent (tgstation-agent#46): the screen name whose resolved icon state
 /// matches display_icon_override, "portrait_custom" for a user-drawn portrait that has no static name, otherwise "ai_default".
@@ -890,6 +889,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/status_fields = status.Copy()
 	status_fields -= "carded"
 	status_fields -= "shunted"
+	// floor_bolts rides the same ternary treatment: DM has no JSON boolean type, so json_encode would emit 1/0.
+	if("floor_bolts" in status)
+		status_fields -= "floor_bolts"
 	var/status_prefix = length(status_fields) ? "[copytext(json_encode(status_fields), 1, -1)]," : "{"
 	var/list/snapshot_fields = snapshot.Copy()
 	snapshot_fields -= "truncated"
@@ -899,8 +901,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		other_fields -= "station"
 	var/other_json = json_encode(other_fields)
 	var/action_results_json = encode_action_results(action_results)
+	var/floor_bolts_field = ("floor_bolts" in status) ? ", \"floor_bolts\":[status["floor_bolts"] ? "true" : "false"]" : ""
 	var/status_json = "[status_prefix]\"carded\":[status["carded"] ? "true" : "false"], \
-		\"shunted\":[status["shunted"] ? "true" : "false"]}"
+		\"shunted\":[status["shunted"] ? "true" : "false"][floor_bolts_field]}"
 	var/snapshot_json = "[snapshot_prefix]\"truncated\":[snapshot["truncated"] ? "true" : "false"]}"
 	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json][encode_station_json(station_payload)]}"
 

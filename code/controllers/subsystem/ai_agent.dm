@@ -786,7 +786,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/power = "normal"
 	if(ai.lacks_power())
 		power = ai.battery > 0 ? "backup_battery" : "none"
-	return list(
+	var/list/status = list(
 		"name" = ai.name,
 		"health" = ai.health,
 		"max_health" = ai.maxHealth,
@@ -794,6 +794,78 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"carded" = istype(ai.loc, /obj/item/aicard),
 		"shunted" = ai.shunted,
 	)
+	// Presence checks are explicit null tests, not truthiness: floor_bolts may be FALSE and
+	// radio_frequency may legitimately read 0 — both must still be emitted.
+	var/floor_bolts = serialize_agent_floor_bolts(ai)
+	if(!isnull(floor_bolts))
+		status["floor_bolts"] = floor_bolts
+	var/radio_frequency = serialize_agent_radio_frequency(ai)
+	if(!isnull(radio_frequency))
+		status["radio_frequency"] = radio_frequency
+	var/core_display = serialize_agent_core_display(ai)
+	if(!isnull(core_display))
+		status["core_display"] = core_display
+	var/auto_announce_channel = serialize_agent_auto_announce_channel(ai)
+	if(!isnull(auto_announce_channel))
+		status["auto_announce_channel"] = auto_announce_channel
+	return status
+
+/// Present the core's bolted state to the agent as the boolean `status.floor_bolts` (tgstation-agent#46). Off a turf
+/// (carded, etc.) there is no observable anchor state at all: return null so encode_tick_payload omits the field —
+/// per docs/protocol.md an omitted echo means "not observed", never "unchanged".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_floor_bolts(mob/living/silicon/ai/ai)
+	if(QDELETED(ai) || !isturf(ai.loc))
+		return null
+	return ai.is_anchored ? TRUE : FALSE
+
+/// Present the AI's live radio frequency (or its absence) to the agent as `status.radio_frequency`. Emitted only when a
+/// radio exists and reports a numeric frequency; otherwise omitted so agents read it as "not observed".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_radio_frequency(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/obj/item/radio/core_radio = ai.radio
+	if(!core_radio)
+		return null
+	var/frequency = core_radio.get_frequency()
+	if(!isnum(frequency))
+		return null
+	return frequency
+
+/// Present the AI's current core-screen setting to the agent (tgstation-agent#46): the screen name whose resolved icon state
+/// matches display_icon_override, "portrait_custom" for a user-drawn portrait that has no static name, otherwise "ai_default".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_core_display(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/current = ai.display_icon_override
+	if(!current)
+		return "ai_default"
+	if(current == "ai-portrait") // set by the portrait picker; a custom image has no screen name to echo back
+		return "portrait_custom"
+	for(var/screen in GLOB.ai_core_display_screens)
+		var/resolved = resolve_ai_icon_sync(screen)
+		if(resolved == current)
+			return "[screen]"
+	return "ai_default"
+
+/// Present the radio channel used by automatic announcements (tgstation-agent#46), decoded from radiomod exactly as the human
+/// picker writes it: "" is none, ";" is default, ":key" maps back to a department name. Omitted when there is no radio.
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_auto_announce_channel(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/obj/item/radio/core_radio = ai.radio
+	if(!core_radio)
+		return null
+	switch(ai.radiomod)
+		if("")
+			return "None"
+		if(";")
+			return "Default ([core_radio.get_frequency()])"
+	var/list/department_keys = GLOB.department_radio_keys
+	if(length(department_keys)) // radiomod holds ":key"; map it back to the department's display name
+		var/channel_key = copytext(ai.radiomod, 2)
+		if(channel_key in department_keys)
+			return "[department_keys[channel_key]]"
+	return "Unknown"
 
 /// DM represents booleans as numbers; write these protocol fields as JSON booleans.
 /datum/controller/subsystem/ai_agent/proc/encode_tick_payload(list/payload)
@@ -817,6 +889,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/status_fields = status.Copy()
 	status_fields -= "carded"
 	status_fields -= "shunted"
+	// floor_bolts rides the same ternary treatment: DM has no JSON boolean type, so json_encode would emit 1/0.
+	if("floor_bolts" in status)
+		status_fields -= "floor_bolts"
 	var/status_prefix = length(status_fields) ? "[copytext(json_encode(status_fields), 1, -1)]," : "{"
 	var/list/snapshot_fields = snapshot.Copy()
 	snapshot_fields -= "truncated"
@@ -826,8 +901,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		other_fields -= "station"
 	var/other_json = json_encode(other_fields)
 	var/action_results_json = encode_action_results(action_results)
+	var/floor_bolts_field = ("floor_bolts" in status) ? ", \"floor_bolts\":[status["floor_bolts"] ? "true" : "false"]" : ""
 	var/status_json = "[status_prefix]\"carded\":[status["carded"] ? "true" : "false"], \
-		\"shunted\":[status["shunted"] ? "true" : "false"]}"
+		\"shunted\":[status["shunted"] ? "true" : "false"][floor_bolts_field]}"
 	var/snapshot_json = "[snapshot_prefix]\"truncated\":[snapshot["truncated"] ? "true" : "false"]}"
 	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json][encode_station_json(station_payload)]}"
 
@@ -1093,6 +1169,10 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"hack_airlock_control" = "handle_agent_hack_airlock_control",
 		"toggle_camera_light" = "handle_agent_toggle_camera_light",
 		"toggle_sensors" = "handle_agent_toggle_sensors",
+		"set_core_display" = "handle_agent_set_core_display",
+		"set_ai_status_display" = "handle_agent_set_ai_status_display",
+		"toggle_floor_bolts" = "handle_agent_toggle_floor_bolts",
+		"set_auto_announce_channel" = "handle_agent_set_auto_announce_channel",
 		"call_emergency_shuttle" = "handle_agent_call_emergency_shuttle",
 		"set_security_level" = "handle_agent_set_security_level",
 		"toggle_emergency_access" = "handle_agent_toggle_emergency_access",
@@ -1585,6 +1665,73 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return agent_action_result("toggle_sensors", action_index, FALSE, "failed")
 	return agent_action_result("toggle_sensors", action_index, TRUE)
 
+/// Apply an AI core screen option (tgstation-agent#46), mirroring what /datum/ai_core_display_picker's ui_act writes:
+/// validate against GLOB.ai_core_display_screens, clear any custom portrait, resolve synchronously (never sleeping —
+/// "Portrait" resolves to its icon state instead of opening the picker) and refresh appearance.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_core_display(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("set_core_display", action_index, FALSE, "dead")
+	if(!(action["option"] in GLOB.ai_core_display_screens))
+		return agent_action_result("set_core_display", action_index, FALSE, "invalid_args")
+	ai.set_core_display_icon_sync(action["option"])
+	return agent_action_result("set_core_display", action_index, TRUE)
+
+/// Set the AI's status-display state to an option offered by /datum/ai_status_display_picker (tgstation-agent#46):
+/// validate against GLOB.ai_status_display_all_options and apply directly. This takes effect on every station-wide
+/// AI status display at once — unlike set_ai_status_message, which writes one console — so no per-console ref is used.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_ai_status_display(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("set_ai_status_display", action_index, FALSE, "dead")
+	// The combined emote + core-display list is built lazily by its preference path; replicate that guard so a fresh
+	// world without a prior AI client still validates against the full vocabulary.
+	if(!length(GLOB.ai_status_display_all_options))
+		init_ai_status_display_options()
+	if(!(action["option"] in GLOB.ai_status_display_all_options))
+		return agent_action_result("set_ai_status_display", action_index, FALSE, "invalid_args")
+	ai.apply_emote_display(action["option"])
+	return agent_action_result("set_ai_status_display", action_index, TRUE)
+
+/// Bolt or unbolt the AI core (tgstation-agent#46), delegating to the shared toggle proc behind the human verb so both
+/// paths behave identically. No-ops — off a turf, dead, or incapacitated with an empty backup battery — are reported as
+/// failures and must not start a cooldown; the delegate's chat output tells the core what happened.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_floor_bolts(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "dead")
+	if(!isturf(ai.loc)) // the core is carded or otherwise not on a turf: there are no bolts to work with
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "not_available")
+	var/old_state = ai.is_anchored
+	ai.toggle_floor_bolts()
+	if(ai.is_anchored == old_state) // the delegate refused (e.g. incapacitated on insufficient battery); it already messaged why
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "failed")
+	return agent_action_result("toggle_floor_bolts", action_index, TRUE)
+
+/// Set the radio channel used by automatic announcements (state laws, arrivals), mirroring what /mob/living/silicon/proc/set_autosay's tgui_input_list applies: validate against the core's live radio channels ("Default" and "None" are always valid choices), then set radiomod directly. No-ops when no radio is installed unless that channel choice simply disables announcements.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_auto_announce_channel(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai))
+		return agent_action_result("set_auto_announce_channel", action_index, FALSE, "dead")
+	var/channel_name = action["channel"]
+	if(channel_name != "Default" && channel_name != "None")
+		var/obj/item/radio/core_radio = ai.radio
+		if(!core_radio || !(channel_name in core_radio.channels))
+			return agent_action_result("set_auto_announce_channel", action_index, FALSE, "not_available")
+	switch(channel_name)
+		if("Default") // Autospeak on whatever frequency the radio is set to, usually Common.
+			ai.radiomod = ";"
+		if("None") // Prevents use of the radio for automatic announcements.
+			ai.radiomod = ""
+		else // For department channels, if any, given by the internal radio.
+			var/department_key
+			for(var/key in GLOB.department_radio_keys)
+				if(GLOB.department_radio_keys[key] == channel_name)
+					department_key = key
+					break
+			ai.radiomod = department_key ? ":" + department_key : ""
+	return agent_action_result("set_auto_announce_channel", action_index, TRUE)
+
 /// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.
 /datum/controller/subsystem/ai_agent/proc/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
 	var/datum/station_alert/alert_control = ai.alert_control
@@ -1852,6 +1999,10 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"set_fire_alarm_auto_detect" = list("device_ref", "state"),
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
+		"set_core_display" = list("option"),
+		"set_ai_status_display" = list("option"),
+		"toggle_floor_bolts" = list(),
+		"set_auto_announce_channel" = list("channel"),
 		"call_emergency_shuttle" = list("reason"),
 		"set_security_level" = list("console_ref", "level"),
 		"toggle_emergency_access" = list("console_ref"),
@@ -1895,7 +2046,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		else if(field in list("upper_text", "lower_text"))
 			if(!istext(action[field]) || length_char(action[field]) > MAX_STATUS_LINE_LENGTH)
 				return FALSE
-		else if(field in list("level", "picture"))
+		else if(field in list("level", "picture", "option"))
 			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
 				return FALSE
 		else if(field == "channel")

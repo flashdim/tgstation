@@ -3,6 +3,11 @@
 #define AI_AGENT_SNAPSHOT_TEXT_LIMIT 128
 #define AI_AGENT_MAX_ACTIONS 3
 #define AI_AGENT_MAX_ACTION_RESULTS 3
+#define AI_AGENT_MAX_CREW_MONITOR_ENTRIES 100
+#define AI_AGENT_CREW_MONITOR_TEXT_LIMIT 24
+#define AI_AGENT_ALERT_TEXT_LIMIT 32
+#define AI_AGENT_MAX_ALERT_ENTRIES 20
+#define AI_AGENT_MAX_ALERT_CAMERAS 5
 #define AI_AGENT_ACTION_COOLDOWN (1 SECONDS)
 #define AI_AGENT_DOOR_ACTION_COOLDOWN (5 SECONDS)
 #define AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN (1 SECONDS)
@@ -252,11 +257,17 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return null
 	var/static/regex/id_format = regex(@"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 	var/static/list/vocabularies = list(
-		"tone" = list("calm", "warm", "measured", "curious", "upbeat", "steady", "thoughtful", "wry"),
-		"formality" = list("formal", "casual", "neutral"),
-		"verbosity" = list("concise", "balanced"),
-		"humor" = list("none", "light", "dry"),
-		"quirk" = list("plain-spoken", "encouraging", "observant", "inquisitive", "supportive", "practical", "reflective", "understated"),
+		"tone" = list(
+			"calm", "warm", "measured", "curious", "upbeat", "steady", "thoughtful", "wry",
+			"pensive", "nihilistic",
+		),
+		"formality" = list("formal", "casual", "neutral", "familial", "medieval"),
+		"verbosity" = list("concise", "balanced", "meandering"),
+		"humor" = list("none", "light", "dry", "punny", "innuendo", "sarcastic", "dark"),
+		"quirk" = list(
+			"plain-spoken", "encouraging", "observant", "inquisitive", "supportive", "practical",
+			"reflective", "understated", "caring", "flatterer", "introspective",
+		),
 	)
 	var/list/ids = list()
 	for(var/index in 1 to length(presets))
@@ -578,25 +589,51 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 					state += "bolted"
 				if(airlock.isElectrified())
 					state += "electrified"
+				state += get_airlock_observation_tags(airlock)
 				if(!append_snapshot_entity(snapshot, airlock, "airlock", state, eye, visible_turfs))
+					return snapshot
+			else if(istype(target, /obj/machinery/firealarm))
+				var/obj/machinery/firealarm/alarm_panel = target
+				if(alarm_panel.invisibility > eye.see_invisible)
+					continue
+				// Emitted even when healthy and idle (empty state list): trigger/reset device_refs must resolve
+				// against the latest snapshot, so a quiet panel still appears as a fire_alarm entity — protocol.md
+				// asks for this per-device reporting instead of dropping all state for dead panels.
+				var/list/state = get_fire_alarm_observation_tags(alarm_panel)
+				if(!append_snapshot_entity(snapshot, alarm_panel, "fire_alarm", state, eye, visible_turfs))
+					return snapshot
+			else if(istype(target, /obj/machinery/computer/communications))
+				var/obj/machinery/computer/communications/console = target
+				if(console.invisibility > eye.see_invisible)
+					continue
+				var/list/state = list()
+				if(console.machine_stat & NOPOWER)
+					state += "no_power"
+				if(console.machine_stat & BROKEN)
+					state += "broken"
+				if(console.syndicate)
+					state += "syndicate"
+				if(!append_snapshot_entity(snapshot, console, "communications", state, eye, visible_turfs))
+					return snapshot
+			else if(istype(target, /obj/machinery/computer/records))
+				var/obj/machinery/computer/records/records_console = target
+				if(records_console.invisibility > eye.see_invisible)
+					continue
+				var/list/state = records_console_snapshot_state(records_console)
+				if(!append_snapshot_entity(snapshot, records_console, "records_console", state, eye, visible_turfs))
 					return snapshot
 
 	return snapshot
 
 /datum/controller/subsystem/ai_agent/proc/is_snapshot_alarm(atom/target)
-	return istype(target, /obj/machinery/firealarm) || \
-		istype(target, /obj/machinery/airalarm) || \
+	// Fire alarm panels left this set in #70: they report as their own `fire_alarm` entity kind in
+	// build_tick_snapshot so action refs resolve against a dedicated channel instead of the generic one.
+	return istype(target, /obj/machinery/airalarm) || \
 		istype(target, /obj/machinery/power/apc)
 
 /datum/controller/subsystem/ai_agent/proc/snapshot_alarm_state(atom/target)
 	var/list/state = list()
-	if(istype(target, /obj/machinery/firealarm))
-		var/obj/machinery/firealarm/fire_alarm = target
-		if(fire_alarm.panel_open || (fire_alarm.machine_stat & NOPOWER) || (fire_alarm.obj_flags & EMAGGED))
-			return state
-		if(fire_alarm.my_area?.fire || LAZYLEN(fire_alarm.my_area?.active_firelocks))
-			state += "fire"
-	else if(istype(target, /obj/machinery/airalarm))
+	if(istype(target, /obj/machinery/airalarm))
 		var/obj/machinery/airalarm/air_alarm = target
 		if(air_alarm.panel_open || (air_alarm.machine_stat & (NOPOWER|BROKEN)) || air_alarm.shorted)
 			return state
@@ -650,6 +687,29 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	)
 	if(istext(job))
 		entity["job"] = job
+
+	// Sensor overlay fields: only when sensors are active and target is a crew member.
+	if(eye.ai?.sensors_on && istype(target, /mob/living/carbon/human))
+		var/mob/living/carbon/human/human = target
+		// Clamp to [0, 100] since negative health (crit state) would produce negative percentages.
+		entity["health"] = clamp(round((human.health / max(human.maxHealth, 1)) * 100, 0.01), 0, 100)
+		switch(human.stat)
+			if(DEAD)
+				entity["life_status"] = "dead"
+			if(HARD_CRIT)
+				entity["life_status"] = "hard_crit"
+			if(SOFT_CRIT)
+				entity["life_status"] = "soft_crit"
+			if(STABLE)
+				entity["life_status"] = "stable"
+			else
+				// Fallback for any unexpected stat value (e.g., faking death trait without DEAD stat).
+				if(HAS_TRAIT(human, TRAIT_FAKEDEATH))
+					entity["life_status"] = "dead"
+				else
+					entity["life_status"] = "stable"
+		entity["sensors_on"] = TRUE
+
 	entities += list(entity)
 	snapshot_entity_refs[ref] = TRUE
 	return TRUE
@@ -678,6 +738,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))
 		payload["station_name"] = station_name
+	var/list/photos = serialize_agent_photos(agent_ai)
+	if(!isnull(photos))
+		payload["photos"] = photos
+	var/list/station = serialize_station_state()
+	if(!isnull(station))
+		payload["station"] = station
 	return payload
 
 /// Preserve law order and text; ion laws have no stable numeric identifier.
@@ -720,7 +786,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/power = "normal"
 	if(ai.lacks_power())
 		power = ai.battery > 0 ? "backup_battery" : "none"
-	return list(
+	var/list/status = list(
 		"name" = ai.name,
 		"health" = ai.health,
 		"max_health" = ai.maxHealth,
@@ -728,6 +794,78 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"carded" = istype(ai.loc, /obj/item/aicard),
 		"shunted" = ai.shunted,
 	)
+	// Presence checks are explicit null tests, not truthiness: floor_bolts may be FALSE and
+	// radio_frequency may legitimately read 0 — both must still be emitted.
+	var/floor_bolts = serialize_agent_floor_bolts(ai)
+	if(!isnull(floor_bolts))
+		status["floor_bolts"] = floor_bolts
+	var/radio_frequency = serialize_agent_radio_frequency(ai)
+	if(!isnull(radio_frequency))
+		status["radio_frequency"] = radio_frequency
+	var/core_display = serialize_agent_core_display(ai)
+	if(!isnull(core_display))
+		status["core_display"] = core_display
+	var/auto_announce_channel = serialize_agent_auto_announce_channel(ai)
+	if(!isnull(auto_announce_channel))
+		status["auto_announce_channel"] = auto_announce_channel
+	return status
+
+/// Present the core's bolted state to the agent as the boolean `status.floor_bolts` (tgstation-agent#46). Off a turf
+/// (carded, etc.) there is no observable anchor state at all: return null so encode_tick_payload omits the field —
+/// per docs/protocol.md an omitted echo means "not observed", never "unchanged".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_floor_bolts(mob/living/silicon/ai/ai)
+	if(QDELETED(ai) || !isturf(ai.loc))
+		return null
+	return ai.is_anchored ? TRUE : FALSE
+
+/// Present the AI's live radio frequency (or its absence) to the agent as `status.radio_frequency`. Emitted only when a
+/// radio exists and reports a numeric frequency; otherwise omitted so agents read it as "not observed".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_radio_frequency(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/obj/item/radio/core_radio = ai.radio
+	if(!core_radio)
+		return null
+	var/frequency = core_radio.get_frequency()
+	if(!isnum(frequency))
+		return null
+	return frequency
+
+/// Present the AI's current core-screen setting to the agent (tgstation-agent#46): the screen name whose resolved icon state
+/// matches display_icon_override, "portrait_custom" for a user-drawn portrait that has no static name, otherwise "ai_default".
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_core_display(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/current = ai.display_icon_override
+	if(!current)
+		return "ai_default"
+	if(current == "ai-portrait") // set by the portrait picker; a custom image has no screen name to echo back
+		return "portrait_custom"
+	for(var/screen in GLOB.ai_core_display_screens)
+		var/resolved = resolve_ai_icon_sync(screen)
+		if(resolved == current)
+			return "[screen]"
+	return "ai_default"
+
+/// Present the radio channel used by automatic announcements (tgstation-agent#46), decoded from radiomod exactly as the human
+/// picker writes it: "" is none, ";" is default, ":key" maps back to a department name. Omitted when there is no radio.
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_auto_announce_channel(mob/living/silicon/ai/ai)
+	if(QDELETED(ai))
+		return null
+	var/obj/item/radio/core_radio = ai.radio
+	if(!core_radio)
+		return null
+	switch(ai.radiomod)
+		if("")
+			return "None"
+		if(";")
+			return "Default ([core_radio.get_frequency()])"
+	var/list/department_keys = GLOB.department_radio_keys
+	if(length(department_keys)) // radiomod holds ":key"; map it back to the department's display name
+		var/channel_key = copytext(ai.radiomod, 2)
+		if(channel_key in department_keys)
+			return "[department_keys[channel_key]]"
+	return "Unknown"
 
 /// DM represents booleans as numbers; write these protocol fields as JSON booleans.
 /datum/controller/subsystem/ai_agent/proc/encode_tick_payload(list/payload)
@@ -751,16 +889,44 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/status_fields = status.Copy()
 	status_fields -= "carded"
 	status_fields -= "shunted"
+	// floor_bolts rides the same ternary treatment: DM has no JSON boolean type, so json_encode would emit 1/0.
+	if("floor_bolts" in status)
+		status_fields -= "floor_bolts"
 	var/status_prefix = length(status_fields) ? "[copytext(json_encode(status_fields), 1, -1)]," : "{"
 	var/list/snapshot_fields = snapshot.Copy()
 	snapshot_fields -= "truncated"
 	var/snapshot_prefix = length(snapshot_fields) ? "[copytext(json_encode(snapshot_fields), 1, -1)]," : "{"
+	var/list/station_payload = payload["station"]
+	if(islist(station_payload))
+		other_fields -= "station"
 	var/other_json = json_encode(other_fields)
 	var/action_results_json = encode_action_results(action_results)
+	var/floor_bolts_field = ("floor_bolts" in status) ? ", \"floor_bolts\":[status["floor_bolts"] ? "true" : "false"]" : ""
 	var/status_json = "[status_prefix]\"carded\":[status["carded"] ? "true" : "false"], \
-		\"shunted\":[status["shunted"] ? "true" : "false"]}"
+		\"shunted\":[status["shunted"] ? "true" : "false"][floor_bolts_field]}"
 	var/snapshot_json = "[snapshot_prefix]\"truncated\":[snapshot["truncated"] ? "true" : "false"]}"
-	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json]}"
+	return "[copytext(other_json, 1, -1)][camera_json],\"action_results\":[action_results_json],\"status\":[status_json],\"snapshot\":[snapshot_json][encode_station_json(station_payload)]}"
+
+/// Encode the optional station-state feedback as JSON booleans. The caller removes
+/// "station" from other_fields before encoding it, so this fragment is the only copy.
+/// Returns a leading-comma fragment, or "" when there is nothing usable to encode.
+/datum/controller/subsystem/ai_agent/proc/encode_station_json(list/station)
+	if(!islist(station) || !islist(station["shuttle"]) || !isnum(station["emergency_access"]))
+		return ""
+	var/list/shuttle_source = station["shuttle"]
+	var/list/shuttle = shuttle_source.Copy()
+	var/can_call = shuttle["can_call"]
+	shuttle -= "can_call"
+	var/shuttle_prefix = length(shuttle) ? "[copytext(json_encode(shuttle), 1, -1)]," : "{"
+	var/list/station_fields = station.Copy()
+	station_fields -= "shuttle"
+	station_fields -= "emergency_access"
+	var/station_prefix = length(station_fields) ? "[copytext(json_encode(station_fields), 1, -1)]," : "{"
+	// DM has no real boolean type: json_encode() of a comparison result emits the
+	// number 1/0, not true/false. Encode as literal strings like encode_agent_alert_list.
+	var/can_call_json = can_call == TRUE ? "true" : "false"
+	var/emergency_access_json = station["emergency_access"] == TRUE ? "true" : "false"
+	return ",\"station\":[station_prefix]\"shuttle\":[shuttle_prefix]\"can_call\":[can_call_json]},\"emergency_access\":[emergency_access_json]}"
 
 /datum/controller/subsystem/ai_agent/proc/encode_action_results(list/action_results)
 	var/list/encoded_results = list()
@@ -769,13 +935,47 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 			continue
 		var/list/action_result = action_result_entry
 		var/list/other_fields = action_result.Copy()
-		if(!CONFIG_GET(flag/ai_agent_examine_enabled))
-			other_fields -= "examine_text"
+		var/list/crew_monitor = other_fields["crew_monitor"]
+		other_fields -= "crew_monitor"
+		var/list/alert_list = other_fields["alert_list"]
+		other_fields -= "alert_list"
 		var/success = other_fields["ok"]
 		other_fields -= "ok"
 		var/result_prefix = length(other_fields) ? "[copytext(json_encode(other_fields), 1, -1)]," : "{"
-		encoded_results += "[result_prefix]\"ok\":[success ? "true" : "false"]}"
+		var/crew_monitor_json = islist(crew_monitor) ? encode_agent_crew_monitor(crew_monitor) : null
+		var/crew_monitor_field = istext(crew_monitor_json) ? "\"crew_monitor\":[crew_monitor_json]," : ""
+		var/alert_list_json = islist(alert_list) ? encode_agent_alert_list(alert_list) : null
+		var/alert_list_field = istext(alert_list_json) ? "\"alert_list\":[alert_list_json]," : ""
+		encoded_results += "[result_prefix][crew_monitor_field][alert_list_field]\"ok\":[success ? "true" : "false"]}"
 	return "\[[jointext(encoded_results, ",")]]"
+
+/// Encode nested sensor integrity flags as JSON booleans rather than DM numbers.
+/datum/controller/subsystem/ai_agent/proc/encode_agent_crew_monitor(list/crew_monitor)
+	var/list/crew = crew_monitor["crew"]
+	if(!islist(crew))
+		return null
+	var/list/encoded_entries = list()
+	for(var/list/entry as anything in crew)
+		if(!islist(entry) || !isnum(entry["sensor_broken"]))
+			return null
+		var/list/entry_fields = entry.Copy()
+		var/sensor_broken = entry_fields["sensor_broken"]
+		entry_fields -= "sensor_broken"
+		var/entry_prefix = length(entry_fields) ? "[copytext(json_encode(entry_fields), 1, -1)]," : "{"
+		encoded_entries += "[entry_prefix]\"sensor_broken\":[sensor_broken ? "true" : "false"]}"
+	var/encoded_crew = jointext(encoded_entries, ",")
+	return "{\"crew\":\[[encoded_crew]]}"
+
+/// Encode the AI alert list into the JSON format used in tick responses.
+/datum/controller/subsystem/ai_agent/proc/encode_agent_alert_list(list/alert_list)
+	var/list/alarms = alert_list["alarms"]
+	if(!islist(alarms) || !isnum(alert_list["truncated"]))
+		return null
+	var/list/fields = alert_list.Copy()
+	var/truncated = fields["truncated"]
+	fields -= "truncated"
+	var/prefix = length(fields) ? "[copytext(json_encode(fields), 1, -1)]," : "{"
+	return "[prefix]\"truncated\":[truncated ? "true" : "false"]}"
 
 /datum/controller/subsystem/ai_agent/proc/begin_tick()
 	if(IsAdminAdvancedProcCall() || in_flight_request || !can_send_tick())
@@ -884,11 +1084,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return
 	var/valid = FALSE
 	var/list/actions
+	// Additive observability key (TickResponse.error, agent protocol v1): the kind of a degraded generation
+	// the agent accepted but could not fulfill. Only a text kind is captured; malformed values are ignored.
+	var/degraded_kind
 	if(!response.errored && response.status_code == 200 && istext(response.body) && length(response.body) <= 65536)
 		try
 			var/list/body = json_decode(response.body)
-			if(islist(body) && length(body) == 3 && body["version"] == 1 && \
-				isnum(body["tick_id"]) && body["tick_id"] > 0 && body["tick_id"] == in_flight_tick_id)
+			if(islist(body) && ((length(body) == 3) || (length(body) == 4 && ("error" in body))) && \
+				body["version"] == 1 && isnum(body["tick_id"]) && body["tick_id"] > 0 && body["tick_id"] == in_flight_tick_id)
 				actions = body["actions"]
 				valid = islist(actions)
 				if(valid)
@@ -896,6 +1099,9 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 						if(!islist(actions[action_index]))
 							valid = FALSE
 							break
+					var/response_error = body["error"]
+					if(valid && istype(response_error, /list) && istext(response_error["kind"]))
+						degraded_kind = response_error["kind"]
 		catch
 			valid = FALSE
 	if(!valid)
@@ -912,6 +1118,12 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	personality_presets_pending = FALSE
 	last_tick_response_at = world.time
 	last_tick_response_id = in_flight_tick_id
+	// Observability only (tgstation#195, agent tgstation-agent#223): a degraded generation is logged here so
+	// game logs can tell it apart from silence. Nothing below may branch on this key — dispatch, retry, and
+	// lock behavior stay identical, and the agent retains failed inputs and regenerates them itself. Empty
+	// actions without an error means a deliberate quiet tick, which is normal.
+	if(degraded_kind)
+		log_game("AI agent reported a degraded generation ([degraded_kind]) for tick [in_flight_tick_id].")
 	// Receipt acknowledges the event batch even if the AI became unable to act while waiting.
 	var/mob/living/silicon/ai/agent_controlled/batch_ai = in_flight_ai
 	var/batch_generation = in_flight_generation
@@ -942,13 +1154,38 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"say_radio" = "handle_agent_say_radio",
 		"ai_announcement" = "handle_agent_announcement",
 		"state_laws" = "handle_agent_state_laws",
+		"crew_manifest" = "handle_agent_crew_manifest",
+		"crew_monitor" = "handle_agent_crew_monitor",
+		"alert_list" = "handle_agent_alert_list",
 		"pda_message" = "handle_agent_pda_message",
 		"jump_to_camera" = "handle_agent_jump_to_camera",
 		"track_mob" = "handle_agent_track_mob",
 		"examine" = "handle_agent_examine",
+		"take_picture" = "handle_agent_take_picture",
 		"toggle_door_open" = "handle_agent_toggle_door_open",
 		"toggle_door_bolt" = "handle_agent_toggle_door_bolt",
 		"set_door_electrified" = "handle_agent_set_door_electrified",
+		"toggle_door_emergency_access" = "handle_agent_toggle_door_emergency_access",
+		"hack_airlock_control" = "handle_agent_hack_airlock_control",
+		"toggle_camera_light" = "handle_agent_toggle_camera_light",
+		"toggle_sensors" = "handle_agent_toggle_sensors",
+		"set_core_display" = "handle_agent_set_core_display",
+		"set_ai_status_display" = "handle_agent_set_ai_status_display",
+		"toggle_floor_bolts" = "handle_agent_toggle_floor_bolts",
+		"set_auto_announce_channel" = "handle_agent_set_auto_announce_channel",
+		"call_emergency_shuttle" = "handle_agent_call_emergency_shuttle",
+		"set_security_level" = "handle_agent_set_security_level",
+		"toggle_emergency_access" = "handle_agent_toggle_emergency_access",
+		"set_status_message" = "handle_agent_set_status_message",
+		"set_status_picture" = "handle_agent_set_status_picture",
+		"read_security_records" = "handle_agent_read_security_records",
+		"read_medical_records" = "handle_agent_read_medical_records",
+		"set_wanted_status" = "handle_agent_set_wanted_status",
+		"set_security_note" = "handle_agent_set_security_note",
+		"add_medical_note" = "handle_agent_add_medical_note",
+		"trigger_fire_alarm" = "handle_agent_trigger_fire_alarm",
+		"reset_fire_alarm" = "handle_agent_reset_fire_alarm",
+		"set_fire_alarm_auto_detect" = "handle_agent_set_fire_alarm_auto_detect",
 	)
 	return action_handlers[action_type]
 
@@ -984,10 +1221,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	// Targeted world actions cool independently; communications share a per-action cooldown.
 	if(action_type == "track_mob")
 		return action["mob_ref"]
-	if(action_type == "jump_to_camera" || action_type == "examine")
+	if(action_type in list("jump_to_camera", "examine", "take_picture"))
 		return action["target_ref"]
-	if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
+	if(is_door_control_action(action_type))
 		return action["door_ref"]
+	if(action_type in list("set_security_level", "toggle_emergency_access", "set_status_message", "set_status_picture", "read_security_records", "read_medical_records", "set_wanted_status", "set_security_note", "add_medical_note"))
+		return action["console_ref"]
+	if(action_type in list("trigger_fire_alarm", "reset_fire_alarm", "set_fire_alarm_auto_detect"))
+		return action["device_ref"]
 	return null
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_action_disabled(list/action, action_index)
@@ -1060,6 +1301,188 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	message_admins(message)
 	return agent_action_result("set_door_electrified", action_index, TRUE)
 
+/// Door actions cool per door plus one shared global door-control cooldown. Kept as a single list so the
+/// dispatch checks cannot drift from action_cooldown_target() when a door action is added (#67 extends it).
+/datum/controller/subsystem/ai_agent/proc/is_door_control_action(action_type)
+	return action_type in list(
+		"toggle_door_open", "toggle_door_bolt", "set_door_electrified",
+		"toggle_door_emergency_access", "hack_airlock_control",
+	)
+
+/// Additive airlock observations for the snapshot, emitted beside the open/closed/bolted/electrified trio.
+/// These are observations only: every door action revalidates game state at dispatch, so a missing or stale
+/// tag never grants capability and an absent one is not evidence of anything. The parameter is deliberately
+/// untyped and re-declared as a local: the CI analyzers (DreamChecker, OpenDream) resolve a deep typed argument
+/// path to its parent type (/obj/machinery/door), which hides airlock-only members such as aiControlDisabled.
+/datum/controller/subsystem/ai_agent/proc/get_airlock_observation_tags(target_door)
+	var/obj/machinery/door/airlock/airlock = target_door
+	if(!istype(airlock))
+		return list()
+	var/list/tags = list()
+	if(airlock.welded)
+		tags += "welded"
+	if(airlock.emergency)
+		tags += "emergency_access"
+	if(!airlock.hasPower() || airlock.isAllPowerCut())
+		tags += "no_power"
+	if(airlock.aiControlDisabled == AI_WIRE_DISABLED)
+		tags += "ai_control_disabled"
+	else if(airlock.aiControlDisabled == AI_WIRE_HACKED)
+		tags += "ai_control_hacked"
+	if(airlock.aiHacking)
+		tags += "hacking_in_progress"
+	return tags
+
+/// Snapshot observation tags for a fire alarm panel (#70), additive values of the open state list per protocol.md's
+/// "Fire alarm controls" section. The `fire` tag keeps its legacy snapshot_alarm_state definition (area burning or
+/// carrying active firelocks) so clients migrating from the generic alarm kind see continuity; `no_power` merges both
+/// power signals ("unpowered or non-operational"); absent `auto_detect_off` means detection is on, which is the
+/// default. Pure observations: DM remains authoritative at dispatch and revalidates everything there.
+/datum/controller/subsystem/ai_agent/proc/get_fire_alarm_observation_tags(target_panel)
+	var/obj/machinery/firealarm/alarm_panel = target_panel
+	if(!istype(alarm_panel))
+		return list()
+	var/list/tags = list()
+	var/area/alarm_area = alarm_panel.my_area
+	if(alarm_area?.fire || LAZYLEN(alarm_area?.active_firelocks))
+		tags += "fire"
+	if((alarm_panel.machine_stat & NOPOWER) || !(alarm_panel.is_operational))
+		tags += "no_power"
+	if(alarm_area && !alarm_area.fire_detect)
+		tags += "auto_detect_off"
+	return tags
+
+/// Shared revalidation for the advanced airlock controls: ref resolution (which covers type, visibility and
+/// a live AI) plus EMAGGED and machine power. Hackability is left to each handler because it depends on which
+/// state the AI control wire is in. Denials use not_available so the model can distinguish "this door cannot
+/// do this right now" from a game path that refused unexpectedly (failed).
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_airlock_advanced(door_ref)
+	var/list/resolution = resolve_action_target(door_ref, /obj/machinery/door/airlock)
+	if(!resolution["target"])
+		return resolution
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	if(ai.incapacitated || ai.control_disabled || !ai.can_interact_with(airlock))
+		return list("reason" = "failed")
+	if((airlock.obj_flags & EMAGGED) || !airlock.hasPower())
+		return list("reason" = "not_available")
+	return resolution
+
+/// Per-airlock emergency access override (#67). Mirrors AICtrlShiftClick, the path a client AI uses; welded
+/// state and machine power are revalidated here because v1's plain door resolver checks neither. The pre/post
+/// comparison keeps a refused toggle from starting a cooldown.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_door_emergency_access(list/action, action_index)
+	var/list/resolution = resolve_agent_airlock_advanced(action["door_ref"])
+	if(!resolution["target"])
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, resolution["reason"])
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	if(airlock.welded || !airlock.canAIControl(ai))
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, "not_available")
+	var/was_emergency = airlock.emergency
+	airlock.AICtrlShiftClick(agent_ai)
+	if(airlock.emergency == was_emergency)
+		return agent_action_result("toggle_door_emergency_access", action_index, FALSE, "failed")
+	var/message = "[key_name(agent_ai)] [was_emergency ? "cleared" : "set"] emergency access on [airlock]."
+	log_game(message)
+	message_admins(message)
+	return agent_action_result("toggle_door_emergency_access", action_index, TRUE)
+
+/// Begin repairing an airlock whose AI control wire was cut (#67). The game's hack() is declared with
+/// `set waitfor = 0`, so it returns immediately and runs its staged ~50 s sequence itself: this result
+/// reports dispatch acceptance only, and completion is observed through the snapshot tags. Welded state is
+/// deliberately not a denial here because the game's own hack path does not consult it.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_hack_airlock_control(list/action, action_index)
+	var/list/resolution = resolve_agent_airlock_advanced(action["door_ref"])
+	if(!resolution["target"])
+		return agent_action_result("hack_airlock_control", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/door/airlock/airlock = resolution["target"]
+	// canAIHack() covers an intact control wire, firewall-protected (cult) doors and cut power.
+	if(!airlock.canAIHack())
+		return agent_action_result("hack_airlock_control", action_index, FALSE, "not_available")
+	if(airlock.aiHacking)
+		// Already in flight: nothing new was dispatched, so this must not start another cooldown either.
+		return agent_action_result("hack_airlock_control", action_index, FALSE, "not_available")
+	airlock.hack(agent_ai)
+	log_game("[key_name(agent_ai)] began hacking airlock control on [airlock].")
+	return agent_action_result("hack_airlock_control", action_index, TRUE)
+
+/// Resolve a fire alarm panel reference shared by the three #70 actions (#39's contract). Mirrors
+/// resolve_agent_airlock_advanced: type, visibility and AI liveness come from resolve_action_target, reachability
+/// and the AI-side refusals are rechecked here, and power plus construction state join the gate because v1 device
+/// resolvers checked neither. is_operational is what alarm(), reset() and the wire-cut guards consult in-game; the
+/// machine_stat NOPOWER bit is OR'd in because a freshly cut panel can lag that stat update for one frame while
+/// still reporting operational. A bound area is mandatory: every game path below dereferences my_area
+/// unconditionally, so resolving an area-less panel through would turn a clean not_available into a runtime.
+/datum/controller/subsystem/ai_agent/proc/resolve_agent_fire_alarm(device_ref)
+	var/list/resolution = resolve_action_target(device_ref, /obj/machinery/firealarm)
+	if(!resolution["target"])
+		return resolution
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(ai.incapacitated || ai.control_disabled || !ai.can_interact_with(alarm_panel))
+		return list("reason" = "failed")
+	if(!alarm_panel.my_area || (alarm_panel.machine_stat & NOPOWER) || !(alarm_panel.is_operational) || \
+		alarm_panel.buildstage != FIRE_ALARM_BUILD_SECURED)
+		return list("reason" = "not_available")
+	return resolution
+
+/// Trigger the area's manual fire response through alarm(), mirroring attack_hand. The panel's own guards re-run
+/// game-side (is_operational, can_trigger wiring, an already-burning area), so an unexpected refusal here reports
+/// `failed` and dispatch starts no cooldown for it. Success is verified by the MANUAL fault stamp alarm() writes
+/// last: repeated pulls stay legal in-game — alarm() has no "already sounding" bail — and simply re-execute after
+/// the per-panel cooldown expires, so a state-flip comparison would mislabel them; soundloop timing is likewise not
+/// consulted because start() defers through timers this synchronous path cannot observe.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_trigger_fire_alarm(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(!alarm_panel.can_trigger)
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, "not_available")
+	alarm_panel.alarm(agent_ai)
+	var/area/alarm_area = alarm_panel.my_area
+	if(alarm_area.fault_status != AREA_FAULT_MANUAL || alarm_area.fault_location != alarm_panel.name)
+		return agent_action_result("trigger_fire_alarm", action_index, FALSE, "failed")
+	return agent_action_result("trigger_fire_alarm", action_index, TRUE)
+
+/// Silence the area's response through reset(), mirroring the secondary-click path. Unlike trigger there is nothing
+/// to verify afterwards: once resolve and this proc's can_reset check pass, reset() has no further bail — it always
+/// executes, including on an already-quiet panel (legal in-game), so acceptance here means "the game path ran",
+/// not "a flip happened". Soundloop stop timing is likewise unobservable synchronously.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_reset_fire_alarm(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("reset_fire_alarm", action_index, FALSE, resolution["reason"])
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(!alarm_panel.can_reset)
+		return agent_action_result("reset_fire_alarm", action_index, FALSE, "not_available")
+	alarm_panel.reset(agent_ai)
+	return agent_action_result("reset_fire_alarm", action_index, TRUE)
+
+/// Flip the area's automatic detection through toggle_fire_detect(), the same path AICtrlClick uses, so panel
+/// appearance refreshes and non-manual fault clearing follow the game's own rules. The enable/disable procs flip
+/// unconditionally with no target-value argument, so a request for the value already in effect is refused up front:
+/// protocol.md defines it as a failed result that consumes no cooldown, and dispatching anyway would either corrupt
+/// state or silently do nothing. EMAGGED panels refuse AI-initiated toggles (not_available) exactly like attack_ai;
+/// trigger/reset stay untouched by that guard, mirroring the game's own split between those paths.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_fire_alarm_auto_detect(list/action, action_index)
+	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
+	if(!resolution["target"])
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, resolution["reason"])
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	var/obj/machinery/firealarm/alarm_panel = resolution["target"]
+	if(alarm_panel.obj_flags & EMAGGED || !alarm_panel.can_toggle_detection)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "not_available")
+	var/area/alarm_area = alarm_panel.my_area
+	var/wanted_state = action["state"] // valid_action_args already constrained this to boolean 0/1.
+	if(alarm_area.fire_detect == wanted_state)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "failed")
+	alarm_panel.toggle_fire_detect(ai)
+	if(alarm_area.fire_detect != wanted_state)
+		return agent_action_result("set_fire_alarm_auto_detect", action_index, FALSE, "failed")
+	return agent_action_result("set_fire_alarm_auto_detect", action_index, TRUE)
+
 /datum/controller/subsystem/ai_agent/proc/handle_agent_say_radio(list/action, action_index)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	if(QDELETED(ai) || ai.stat == DEAD)
@@ -1107,6 +1530,315 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return agent_action_result("state_laws", action_index, FALSE, "cooldown")
 	ai.statelaws()
 	return agent_action_result("state_laws", action_index, TRUE)
+
+/// Return the same data used by the in-game CrewManifest UI to an authorized AI.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_crew_manifest(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("crew_manifest", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("crew_manifest", action_index, FALSE, "disabled")
+	var/list/manifest_data = get_agent_crew_manifest()
+	if(!islist(manifest_data))
+		return agent_action_result("crew_manifest", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("crew_manifest", action_index, TRUE)
+	result["crew_manifest"] = manifest_data
+	return result
+
+/// Return the sensor-limited data used by the in-game AI Crew Monitor to an authorized, clientless AI.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_crew_monitor(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("crew_monitor", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("crew_monitor", action_index, FALSE, "disabled")
+	if(ai.incapacitated || ai.control_disabled)
+		return agent_action_result("crew_monitor", action_index, FALSE, "failed")
+	var/list/monitor_data = get_agent_crew_monitor(ai)
+	if(!islist(monitor_data))
+		return agent_action_result("crew_monitor", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("crew_monitor", action_index, TRUE)
+	result["crew_monitor"] = monitor_data
+	return result
+
+/// Read the same cached sensor rows served to the AI's Crew Monitor UI, excluding UI-only icons.
+/datum/controller/subsystem/ai_agent/proc/get_agent_crew_monitor(mob/living/silicon/ai/agent_controlled/ai)
+	var/turf/ai_turf = get_turf(ai)
+	if(!ai_turf || QDELETED(GLOB.crewmonitor))
+		return null
+	var/list/ui_entries = GLOB.crewmonitor.update_data(ai_turf.z)
+	if(!islist(ui_entries))
+		return null
+	return serialize_agent_crew_monitor(ui_entries)
+
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_crew_monitor(list/ui_entries)
+	var/list/crew = list()
+	for(var/list/ui_entry as anything in ui_entries)
+		if(length(crew) >= AI_AGENT_MAX_CREW_MONITOR_ENTRIES)
+			break
+		if(!islist(ui_entry))
+			continue
+		var/ref = ui_entry["ref"]
+		if(!istext(ref) || !length(ref) || length(ref) > 64)
+			continue
+		var/mob/living/carbon/human/sensor_subject = locate(ref)
+		if(QDELETED(sensor_subject) || REF(sensor_subject) != ref)
+			continue
+		var/obj/item/clothing/under/uniform = sensor_subject.w_uniform
+		if(!istype(uniform) || uniform.has_sensor == NO_SENSORS || uniform.sensor_mode <= SENSOR_OFF)
+			continue
+
+		var/name = sanitize_crew_monitor_text(ui_entry["name"])
+		if(!length(name))
+			name = "Unknown"
+		var/sensor_broken = uniform.has_sensor == BROKEN_SENSORS
+		var/list/entry = list(
+			"ref" = ref,
+			"name" = name,
+			"sensor_broken" = sensor_broken,
+		)
+		var/assignment = sanitize_crew_monitor_text(ui_entry["assignment"])
+		if(istext(assignment))
+			entry["assignment"] = assignment
+		var/status
+		if(isnum(ui_entry["life_status"]))
+			switch(ui_entry["life_status"])
+				if(STABLE)
+					status = "stable"
+				if(SOFT_CRIT)
+					status = "soft_crit"
+				if(HARD_CRIT)
+					status = "hard_crit"
+				if(DEAD)
+					status = "dead"
+		if(istext(status))
+			entry["life_status"] = status
+		for(var/reading in list("health", "oxydam", "toxdam", "burndam", "brutedam", "z_pos", "x_pos", "y_pos"))
+			if(isnum(ui_entry[reading]))
+				entry[reading] = ui_entry[reading]
+		var/area = sanitize_crew_monitor_text(ui_entry["area"])
+		if(istext(area))
+			entry["area"] = area
+		crew += list(entry)
+	return list("crew" = crew)
+
+/// Return the AI alert list including alarm trigger/clear and linked cameras.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_alert_list(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("alert_list", action_index, FALSE, "dead")
+	if(!ai.is_agent_controlled || ai.client || ai.key)
+		return agent_action_result("alert_list", action_index, FALSE, "disabled")
+	if(ai.incapacitated || ai.control_disabled)
+		return agent_action_result("alert_list", action_index, FALSE, "failed")
+	var/list/alerts = get_agent_alert_list(ai)
+	if(!islist(alerts))
+		return agent_action_result("alert_list", action_index, FALSE, "failed")
+	var/list/result = agent_action_result("alert_list", action_index, TRUE)
+	result["alert_list"] = alerts
+	return result
+
+/// Toggle the AI's camera lights for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_camera_light(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "dead")
+	var/old_state = ai.camera_light_on
+	ai.toggle_camera_light()
+	// The upstream proc has side effects (chat messages, camera light changes).
+	// Only report success if the state actually changed; a no-op must not start a cooldown.
+	if(ai.camera_light_on == old_state)
+		return agent_action_result("toggle_camera_light", action_index, FALSE, "failed")
+	return agent_action_result("toggle_camera_light", action_index, TRUE)
+
+/// Toggle the AI's sensor augmentation HUDs for the current tick; no target or arguments needed.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_sensors(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "dead")
+	var/old_state = ai.sensors_on
+	ai.toggle_sensors()
+	// The upstream proc has side effects (chat messages, HUD trait changes) and no-ops
+	// when incapacitated. Only report success if the state actually changed; a no-op
+	// must not start a cooldown.
+	if(ai.sensors_on == old_state)
+		return agent_action_result("toggle_sensors", action_index, FALSE, "failed")
+	return agent_action_result("toggle_sensors", action_index, TRUE)
+
+/// Apply an AI core screen option (tgstation-agent#46), mirroring what /datum/ai_core_display_picker's ui_act writes:
+/// validate against GLOB.ai_core_display_screens, clear any custom portrait, resolve synchronously (never sleeping —
+/// "Portrait" resolves to its icon state instead of opening the picker) and refresh appearance.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_core_display(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("set_core_display", action_index, FALSE, "dead")
+	if(!(action["option"] in GLOB.ai_core_display_screens))
+		return agent_action_result("set_core_display", action_index, FALSE, "invalid_args")
+	ai.set_core_display_icon_sync(action["option"])
+	return agent_action_result("set_core_display", action_index, TRUE)
+
+/// Set the AI's status-display state to an option offered by /datum/ai_status_display_picker (tgstation-agent#46):
+/// validate against GLOB.ai_status_display_all_options and apply directly. This takes effect on every station-wide
+/// AI status display at once — unlike set_ai_status_message, which writes one console — so no per-console ref is used.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_ai_status_display(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("set_ai_status_display", action_index, FALSE, "dead")
+	// The combined emote + core-display list is built lazily by its preference path; replicate that guard so a fresh
+	// world without a prior AI client still validates against the full vocabulary.
+	if(!length(GLOB.ai_status_display_all_options))
+		init_ai_status_display_options()
+	if(!(action["option"] in GLOB.ai_status_display_all_options))
+		return agent_action_result("set_ai_status_display", action_index, FALSE, "invalid_args")
+	ai.apply_emote_display(action["option"])
+	return agent_action_result("set_ai_status_display", action_index, TRUE)
+
+/// Bolt or unbolt the AI core (tgstation-agent#46), delegating to the shared toggle proc behind the human verb so both
+/// paths behave identically. No-ops — off a turf, dead, or incapacitated with an empty backup battery — are reported as
+/// failures and must not start a cooldown; the delegate's chat output tells the core what happened.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_toggle_floor_bolts(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "dead")
+	if(!isturf(ai.loc)) // the core is carded or otherwise not on a turf: there are no bolts to work with
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "not_available")
+	var/old_state = ai.is_anchored
+	ai.toggle_floor_bolts()
+	if(ai.is_anchored == old_state) // the delegate refused (e.g. incapacitated on insufficient battery); it already messaged why
+		return agent_action_result("toggle_floor_bolts", action_index, FALSE, "failed")
+	return agent_action_result("toggle_floor_bolts", action_index, TRUE)
+
+/// Set the radio channel used by automatic announcements (state laws, arrivals), mirroring what /mob/living/silicon/proc/set_autosay's tgui_input_list applies: validate against the core's live radio channels ("Default" and "None" are always valid choices), then set radiomod directly. No-ops when no radio is installed unless that channel choice simply disables announcements.
+/datum/controller/subsystem/ai_agent/proc/handle_agent_set_auto_announce_channel(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai))
+		return agent_action_result("set_auto_announce_channel", action_index, FALSE, "dead")
+	var/channel_name = action["channel"]
+	if(channel_name != "Default" && channel_name != "None")
+		var/obj/item/radio/core_radio = ai.radio
+		if(!core_radio || !(channel_name in core_radio.channels))
+			return agent_action_result("set_auto_announce_channel", action_index, FALSE, "not_available")
+	switch(channel_name)
+		if("Default") // Autospeak on whatever frequency the radio is set to, usually Common.
+			ai.radiomod = ";"
+		if("None") // Prevents use of the radio for automatic announcements.
+			ai.radiomod = ""
+		else // For department channels, if any, given by the internal radio.
+			var/department_key
+			for(var/key in GLOB.department_radio_keys)
+				if(GLOB.department_radio_keys[key] == channel_name)
+					department_key = key
+					break
+			ai.radiomod = department_key ? ":" + department_key : ""
+	return agent_action_result("set_auto_announce_channel", action_index, TRUE)
+
+/// Read the AI's alert list from the alarm_listener, sanitizing text and cameras.
+/datum/controller/subsystem/ai_agent/proc/get_agent_alert_list(mob/living/silicon/ai/agent_controlled/ai)
+	var/datum/station_alert/alert_control = ai.alert_control
+	if(QDELETED(alert_control) || QDELETED(alert_control.listener))
+		return null
+	var/list/alarms = alert_control.listener.alarms
+	return serialize_agent_alert_list(alarms)
+
+/// Serialize the alarm_listener's raw alarms data into agent-safe JSON-able entries.
+/datum/controller/subsystem/ai_agent/proc/serialize_agent_alert_list(list/alarms)
+	var/list/alert_categories = list()
+	var/truncated = FALSE
+	var/active_alert_count = 0
+	for(var/alarm_type in list(ALARM_ATMOS, ALARM_FIRE, ALARM_POWER, ALARM_CAMERA, ALARM_BURGLAR, ALARM_MOTION))
+		var/list/areas_for_type = islist(alarms) ? alarms[alarm_type] : null
+		var/list/category_alerts = list()
+		if(islist(areas_for_type))
+			for(var/area_name in areas_for_type)
+				if(active_alert_count >= AI_AGENT_MAX_ALERT_ENTRIES)
+					truncated = TRUE
+					break
+				var/list/alarm_data = areas_for_type[area_name]
+				if(!islist(alarm_data) || length(alarm_data) < 3 || !islist(alarm_data[3]))
+					continue
+				var/area/source_area = alarm_data[1]
+				if(QDELETED(source_area))
+					continue
+				var/list/linked_cameras = alarm_data[2]
+				var/list/sources = alarm_data[3]
+				var/source_count = length(sources)
+				if(source_count < 1)
+					continue
+				var/list/cameras = list()
+				if(islist(linked_cameras))
+					for(var/obj/machinery/camera/camera as anything in linked_cameras)
+						if(QDELETED(camera))
+							continue
+						if(length(cameras) >= AI_AGENT_MAX_ALERT_CAMERAS)
+							truncated = TRUE
+							break
+						var/clean_camera_name = sanitize_alert_text(camera.c_tag)
+						if(!length(clean_camera_name))
+							clean_camera_name = "Unknown"
+						cameras += list(list(
+							"ref" = REF(camera),
+							"name" = clean_camera_name,
+						))
+				var/clean_area_name = sanitize_alert_text(get_area_name(source_area, TRUE))
+				category_alerts += list(list(
+					"area" = length(clean_area_name) ? clean_area_name : "Unknown",
+					"sources" = source_count,
+					"cameras" = cameras,
+				))
+				active_alert_count++
+		alert_categories += list(list(
+			"name" = alarm_type,
+			"alerts" = category_alerts,
+		))
+	return list("alarms" = alert_categories, "truncated" = truncated)
+
+/// Sanitize alert-related text (area names, camera labels) for agent safety.
+/datum/controller/subsystem/ai_agent/proc/sanitize_alert_text(text)
+	if(!istext(text))
+		return null
+	text = STRIP_HTML_FULL(html_decode(text), AI_AGENT_ALERT_TEXT_LIMIT)
+	var/character_count = length_char(text)
+	while(length(text) > 128 && character_count > 0)
+		character_count--
+		text = copytext_char(text, 1, character_count + 1)
+	return text
+
+/// Bound player-controlled labels and keep multibyte text safe for the request byte limit.
+/datum/controller/subsystem/ai_agent/proc/sanitize_crew_monitor_text(text)
+	if(!istext(text))
+		return null
+	text = STRIP_HTML_FULL(html_decode(text), AI_AGENT_CREW_MONITOR_TEXT_LIMIT)
+	var/character_count = length_char(text)
+	while(length(text) > 64 && character_count > 0)
+		character_count--
+		text = copytext_char(text, 1, character_count + 1)
+	return text
+
+#undef AI_AGENT_MAX_CREW_MONITOR_ENTRIES
+#undef AI_AGENT_CREW_MONITOR_TEXT_LIMIT
+
+/// Preserve each visible crew member's name/job association while dropping UI-only grouping.
+/datum/controller/subsystem/ai_agent/proc/get_agent_crew_manifest()
+	var/list/ui_data = GLOB.manifest.ui_data(agent_ai)
+	var/list/departments = ui_data["manifest"]
+	if(!islist(departments))
+		return null
+	var/list/crew = list()
+	var/list/seen_crew = list()
+	for(var/department in departments)
+		var/list/department_crew = departments[department]
+		for(var/list/member as anything in department_crew)
+			if(!istext(member["name"]) || !istext(member["rank"]))
+				continue
+			var/member_key = json_encode(list(member["name"], member["rank"]))
+			if(seen_crew[member_key])
+				continue
+			seen_crew[member_key] = TRUE
+			crew += list(list(
+				"name" = member["name"],
+				"job" = member["rank"],
+			))
+	return list("crew" = crew)
 
 /datum/controller/subsystem/ai_agent/proc/agent_state_laws_unavailable_reason(mob/living/silicon/ai/agent_controlled/ai)
 	if(ai.incapacitated || ai.control_disabled || IS_UNCONSCIOUS(ai) || QDELETED(ai.laws) || !ai.can_speak())
@@ -1209,6 +1941,15 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(!length(message) || is_ic_filtered_for_pdas(message) || is_soft_ic_filtered_for_pdas(message))
 		return agent_action_result("pda_message", action_index, FALSE, "invalid_args")
 
+	// Photo refs are resolved game-side; a malformed or unknown ref fails the whole action.
+	var/photo_asset_key
+	if(!isnull(action["photo_ref"]))
+		var/datum/picture/attached_photo = resolve_agent_photo(action["photo_ref"])
+		if(isnull(attached_photo))
+			return agent_action_result("pda_message", action_index, FALSE, "invalid_ref")
+		photo_asset_key = SSmodular_computers.get_next_picture_name()
+		SSassets.transport.register_asset(photo_asset_key, attached_photo.picture_image)
+
 	var/datum/signal/subspace/messaging/tablet_message/signal = new(ai, list(
 		"fakename" = ai.name,
 		"fakejob" = "Artificial Intelligence",
@@ -1218,6 +1959,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"rigged" = FALSE,
 		"everyone" = FALSE,
 		"automated" = TRUE,
+		"photo" = photo_asset_key,
 	))
 	var/batch_generation = round_generation
 	var/batch_control_generation = ai.control_generation
@@ -1239,16 +1981,57 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"say_radio" = list("channel", "message"),
 		"ai_announcement" = list("message"),
 		"state_laws" = list(),
+		"crew_manifest" = list(),
+		"crew_monitor" = list(),
+		"alert_list" = list(),
 		"pda_message" = list("target_ref", "message"),
 		"jump_to_camera" = list("target_ref"),
 		"track_mob" = list("mob_ref"),
 		"examine" = list("target_ref"),
+		"take_picture" = list("target_ref"),
 		"toggle_door_open" = list("door_ref"),
 		"toggle_door_bolt" = list("door_ref"),
 		"set_door_electrified" = list("door_ref", "state"),
+		"toggle_door_emergency_access" = list("door_ref"),
+		"hack_airlock_control" = list("door_ref"),
+		"trigger_fire_alarm" = list("device_ref"),
+		"reset_fire_alarm" = list("device_ref"),
+		"set_fire_alarm_auto_detect" = list("device_ref", "state"),
+		"toggle_camera_light" = list(),
+		"toggle_sensors" = list(),
+		"set_core_display" = list("option"),
+		"set_ai_status_display" = list("option"),
+		"toggle_floor_bolts" = list(),
+		"set_auto_announce_channel" = list("channel"),
+		"call_emergency_shuttle" = list("reason"),
+		"set_security_level" = list("console_ref", "level"),
+		"toggle_emergency_access" = list("console_ref"),
+		"set_status_message" = list("console_ref", "upper_text", "lower_text"),
+		"set_status_picture" = list("console_ref", "picture"),
+		"read_security_records" = list("console_ref"),
+		"read_medical_records" = list("console_ref"),
+		"set_wanted_status" = list("console_ref", "record_ref", "status"),
+		"set_security_note" = list("console_ref", "record_ref", "note"),
+		"add_medical_note" = list("console_ref", "record_ref", "note"),
+	)
+	/// Optional per-action extras; anything outside required+optional is still rejected.
+	var/static/list/optional_fields = list(
+		"pda_message" = list("photo_ref"),
 	)
 	var/list/fields = required_fields[action_type]
-	if(!islist(fields) || length(action) != length(fields) + 1)
+	var/list/optional = optional_fields[action_type]
+	if(!islist(fields))
+		return FALSE
+	var/min_args = length(fields) + 1
+	var/max_args = min_args + (islist(optional) ? length(optional) : 0)
+	if(length(action) < min_args || length(action) > max_args)
+		return FALSE
+	for(var/key in action)
+		if(key == "type")
+			continue
+		if(!(key in fields) && !(islist(optional) && (key in optional)))
+			return FALSE
+	if(!isnull(action["photo_ref"]) && (!istext(action["photo_ref"]) || !length(action["photo_ref"]) || length(action["photo_ref"]) > 64))
 		return FALSE
 	for(var/field in fields)
 		if(field == "message")
@@ -1257,11 +2040,30 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		else if(findtext(field, "_ref"))
 			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
 				return FALSE
+		else if(field == "reason")
+			if(!istext(action[field]) || length_char(action[field]) > 500)
+				return FALSE
+		else if(field in list("upper_text", "lower_text"))
+			if(!istext(action[field]) || length_char(action[field]) > MAX_STATUS_LINE_LENGTH)
+				return FALSE
+		else if(field in list("level", "picture", "option"))
+			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
+				return FALSE
 		else if(field == "channel")
 			if(!istext(action[field]) || !length(action[field]) || length(action[field]) > 64)
 				return FALSE
 		else if(field == "state" && (!isnum(action[field]) || !(action[field] in list(FALSE, TRUE))))
 			return FALSE
+		// Record write payloads: the wire enum and note text are re-validated here (defense in depth)
+		// even though the agent validates them too; handlers apply the authoritative sanitisation.
+		else if(field == "status")
+			if(!istext(action[field]) || !length_char(action[field]) || length_char(action[field]) > 64)
+				return FALSE
+		else if(field == "note")
+			// 500 mirrors the record-note wire cap (docs/protocol.md); empty notes are legal
+			// (an empty security note clears the record, per the frozen contract).
+			if(!istext(action[field]) || length_char(action[field]) > 500)
+				return FALSE
 	return TRUE
 
 /datum/controller/subsystem/ai_agent/proc/handle_tick_actions(list/actions)
@@ -1298,7 +2100,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				"reason" = "invalid_args",
 			)
 		else if(action_on_cooldown(action_type, action_cooldown_target(action, action_type)) || \
-			((action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified")) && \
+			(is_door_control_action(action_type) && \
 			(action_on_cooldown("door_control", action["door_ref"]) || action_on_cooldown("door_control", null))))
 			result = list(
 				"action_index" = action_index - 1,
@@ -1312,7 +2114,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				return null
 			if(islist(result) && result["ok"])
 				start_action_cooldown(action_type, action_cooldown_target(action, action_type), AI_AGENT_ACTION_COOLDOWN)
-				if(action_type in list("toggle_door_open", "toggle_door_bolt", "set_door_electrified"))
+				if(is_door_control_action(action_type))
 					start_action_cooldown("door_control", action["door_ref"], AI_AGENT_DOOR_ACTION_COOLDOWN)
 					start_action_cooldown("door_control", null, AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN)
 		results += list(result)
@@ -1402,4 +2204,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_ACTION_COOLDOWN
 #undef AI_AGENT_DOOR_ACTION_COOLDOWN
 #undef AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN
+#undef AI_AGENT_ALERT_TEXT_LIMIT
+#undef AI_AGENT_MAX_ALERT_ENTRIES
+#undef AI_AGENT_MAX_ALERT_CAMERAS
 #undef AI_AGENT_ANNOUNCEMENT_COOLDOWN

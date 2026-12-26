@@ -1,6 +1,7 @@
 GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 
 #define AI_AGENT_SPEECH_DEDUPE_WINDOW (15 SECONDS)
+#define AI_AGENT_ALARM_EVENT_CAMERA_LIMIT 5
 
 /obj/item/radio/headset/silicon/ai/agent_controlled
 
@@ -92,8 +93,54 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 	. = ..()
 	if(. == INITIALIZE_HINT_QDEL)
 		return
+	// Agent AIs start with sensor augmentation off. They enable it via
+	// their toggle_sensors action, which also gates the crew sensor
+	// overlay fields in tick snapshots.
+	sensors_on = FALSE
+	remove_sensors()
 	last_agent_laws = agent_law_fingerprint()
 	RegisterSignal(src, COMSIG_MOVABLE_HEAR, PROC_REF(on_agent_hear))
+
+/mob/living/silicon/ai/agent_controlled/alarm_triggered(datum/source, alarm_type, area/source_area)
+	. = ..()
+	capture_agent_alarm_event("triggered", alarm_type, source_area)
+	return .
+
+/mob/living/silicon/ai/agent_controlled/alarm_cleared(datum/source, alarm_type, area/source_area)
+	. = ..()
+	capture_agent_alarm_event("cleared", alarm_type, source_area)
+	return .
+
+/mob/living/silicon/ai/agent_controlled/proc/capture_agent_alarm_event(alarm_state, alarm_type, area/source_area)
+	if(!can_capture_agent_events() || QDELETED(source_area) || \
+		!(alarm_type in list(ALARM_ATMOS, ALARM_FIRE, ALARM_POWER, ALARM_CAMERA, ALARM_BURGLAR, ALARM_MOTION)))
+		return
+	var/clean_area_name = sanitize_agent_text(get_area_name(source_area, TRUE), 128)
+	if(!length(clean_area_name))
+		clean_area_name = "Unknown"
+	var/list/cameras = list()
+	for(var/obj/machinery/camera/camera as anything in source_area.cameras)
+		if(QDELETED(camera))
+			continue
+		if(length(cameras) >= AI_AGENT_ALARM_EVENT_CAMERA_LIMIT)
+			break
+		var/camera_name = sanitize_agent_text(camera.c_tag, 32)
+		if(!length(camera_name))
+			camera_name = "Unknown"
+		cameras += list(list(
+			"ref" = REF(camera),
+			"name" = camera_name,
+		))
+	var/event_text = "[alarm_type] alarm [alarm_state] in [clean_area_name]."
+	enqueue_agent_event(list(
+		"type" = "alert",
+		"time" = world.time / 10,
+		"text" = event_text,
+		"alarm_state" = alarm_state,
+		"alarm_type" = alarm_type,
+		"area" = clean_area_name,
+		"cameras" = cameras,
+	))
 
 /mob/living/silicon/ai/agent_controlled/Login()
 	control_generation++
@@ -149,8 +196,27 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 		return
 	return ..()
 
+/// Swap upstream examine()'s disconnected-core warning for the agent ownership wording.
+/mob/living/silicon/ai/agent_controlled/examine(mob/user)
+	. = ..()
+	if(!is_agent_controlled) // The ownership marker, not the subtype, controls the warning.
+		return .
+	var/list/examine_lines = .
+	var/core_notice = "[src]Core.exe has stopped responding! NTOS is searching for a solution to the problem..."
+	var/core_index = examine_lines.Find(core_notice)
+	if(core_index)
+		examine_lines[core_index] = "This AI is controlled by an external AI agent." // Ownership does not establish service or model readiness.
+
 /mob/living/silicon/ai/agent_controlled/proc/agent_law_statement_locked()
 	return law_ui.ui_data(src)["locked"]
+
+/// Clientless hearing is opt-in: /mob/living/Hear() consults this before rejecting a clientless source.
+/mob/living/proc/can_hear_without_client()
+	return FALSE
+
+/// A keyless agent AI keeps hearing so COMSIG_MOVABLE_HEAR can still feed the capture pipeline.
+/mob/living/silicon/ai/agent_controlled/can_hear_without_client()
+	return can_capture_agent_events()
 
 /mob/living/silicon/ai/agent_controlled/proc/can_capture_agent_events()
 	return CONFIG_GET(flag/ai_agent_enabled) && is_agent_controlled && !client && stat != DEAD && SSai_agent?.agent_ai == src
@@ -295,4 +361,5 @@ GLOBAL_LIST_INIT(ai_agent_names, world.file2list("strings/names/ai_agent.txt"))
 		event["channel"] = channel
 	enqueue_agent_event(event)
 
+#undef AI_AGENT_ALARM_EVENT_CAMERA_LIMIT
 #undef AI_AGENT_SPEECH_DEDUPE_WINDOW

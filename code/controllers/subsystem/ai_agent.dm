@@ -769,7 +769,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(ai_radio.get_frequency() == FREQ_COMMON)
 		channels += RADIO_CHANNEL_COMMON
 	for(var/channel_name as anything in ai_radio.channels)
-		if(!ai_radio.channels[channel_name] || channel_name in channels)
+		if(!ai_radio.channels[channel_name] || (channel_name in channels))
 			continue
 		channels += channel_name
 	if(length(channels) > AI_AGENT_MAX_RADIO_CHANNELS)
@@ -2241,3 +2241,5 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_MAX_ALERT_ENTRIES
 #undef AI_AGENT_MAX_ALERT_CAMERAS
 #undef AI_AGENT_ANNOUNCEMENT_COOLDOWN
+#undef AI_AGENT_MAX_RADIO_CHANNELS
+#undef AI_AGENT_MAX_RADIO_CHANNEL_LENGTH

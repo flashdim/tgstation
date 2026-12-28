@@ -33,15 +33,16 @@
 	TEST_ASSERT(!with_falsy.Find(RADIO_CHANNEL_SECURITY), "Disabled radio channels must be omitted from the vocabulary")
 	ai_radio.channels -= RADIO_CHANNEL_SECURITY
 
-	// Over-bound sets are omitted, never truncated.
-	for(var/bulk in 1 to AI_AGENT_MAX_RADIO_CHANNELS)
+	// Over-bound sets are omitted, never truncated. The bounds mirror ai_agent.dm's
+	// AI_AGENT_MAX_RADIO_CHANNELS / _LENGTH, which that file undefs per its convention.
+	for(var/bulk in 1 to 32)
 		ai_radio.channels["Bulk-[bulk]"] = 1
 	TEST_ASSERT(isnull(controller.serialize_radio_channels(ai)), "An over-bound vocabulary must be omitted rather than truncated")
-	for(var/bulk in 1 to AI_AGENT_MAX_RADIO_CHANNELS)
+	for(var/bulk in 1 to 32)
 		ai_radio.channels -= "Bulk-[bulk]"
 
 	var/long_name = ""
-	while(length(long_name) <= AI_AGENT_MAX_RADIO_CHANNEL_LENGTH)
+	while(length(long_name) <= 64)
 		long_name += "x"
 	ai_radio.channels[long_name] = 1
 	TEST_ASSERT(isnull(controller.serialize_radio_channels(ai)), "An over-long channel name must omit the whole vocabulary")
@@ -56,7 +57,7 @@
 	var/list/payload = list(
 		"laws" = list(), "status" = list(), "camera" = list(),
 		"snapshot" = list("entities" = list(), "truncated" = FALSE),
-		"radio_channels" = list(RADIO_CHANNEL_COMMON, RADIO_CHANNEL_SECURITY),
+		"radio_channels" = list(RADIO_CHANNEL_COMMON, RADIO_CHANNEL_SECURITY)
 	)
 	var/json = controller.encode_tick_payload(payload)
 	TEST_ASSERT(findtext(json, "\"radio_channels\":[\"Common\",\"Security\"]"),

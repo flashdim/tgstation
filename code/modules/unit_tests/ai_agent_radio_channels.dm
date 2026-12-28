@@ -60,5 +60,8 @@
 		"radio_channels" = list(RADIO_CHANNEL_COMMON, RADIO_CHANNEL_SECURITY)
 	)
 	var/json = controller.encode_tick_payload(payload)
-	TEST_ASSERT(findtext(json, "\"radio_channels\":[\"Common\",\"Security\"]"),
-		"The encoded tick must carry the vocabulary as a JSON string array")
+	var/list/decoded = json_decode(json)
+	var/list/vocabulary = islist(decoded) ? decoded["radio_channels"] : null
+	TEST_ASSERT(islist(vocabulary), "The encoded tick must carry the channel vocabulary at the top level")
+	TEST_ASSERT(length(vocabulary) == 2 && vocabulary[1] == RADIO_CHANNEL_COMMON && vocabulary[2] == RADIO_CHANNEL_SECURITY,
+		"The vocabulary must encode as a JSON string array in payload order")

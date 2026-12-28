@@ -8,6 +8,9 @@
 #define AI_AGENT_ALERT_TEXT_LIMIT 32
 #define AI_AGENT_MAX_ALERT_ENTRIES 20
 #define AI_AGENT_MAX_ALERT_CAMERAS 5
+/// Keep in sync with MAX_RADIO_CHANNELS / MAX_RADIO_CHANNEL_LENGTH in the agent protocol.
+#define AI_AGENT_MAX_RADIO_CHANNELS 32
+#define AI_AGENT_MAX_RADIO_CHANNEL_LENGTH 64
 #define AI_AGENT_ACTION_COOLDOWN (1 SECONDS)
 #define AI_AGENT_DOOR_ACTION_COOLDOWN (5 SECONDS)
 #define AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN (1 SECONDS)
@@ -744,7 +747,37 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/station = serialize_station_state()
 	if(!isnull(station))
 		payload["station"] = station
+	var/list/radio_channels = serialize_radio_channels(agent_ai)
+	if(!isnull(radio_channels))
+		payload["radio_channels"] = radio_channels
 	return payload
+
+/// The channel names TG's say_radio acceptance check will accept this tick (#252), mirroring
+/// handle_agent_say_radio exactly: Common only while the radio sits on FREQ_COMMON, plus every
+/// truthy entry of ai_radio.channels. Returns null when the radio cannot be used at all (those
+/// ticks fail dispatch with failed / network_unavailable anyway) or when the accepted set falls
+/// outside the wire bounds: truncating would let the agent suppress channels TG does accept, and
+/// an over-bound list would 422 the whole tick. Jamming is deliberately not part of this set —
+/// it flips mid-tick and the handler already reports it per action.
+/datum/controller/subsystem/ai_agent/proc/serialize_radio_channels(mob/living/silicon/ai/agent_controlled/ai)
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return null
+	var/obj/item/radio/headset/silicon/ai/ai_radio = ai.radio
+	if(QDELETED(ai_radio) || !ai.radio_enabled || !ai_radio.is_on() || !ai_radio.get_broadcasting() || ai_radio.wires.is_cut(WIRE_TX))
+		return null
+	var/list/channels = list()
+	if(ai_radio.get_frequency() == FREQ_COMMON)
+		channels += RADIO_CHANNEL_COMMON
+	for(var/channel_name in ai_radio.channels)
+		if(!ai_radio.channels[channel_name] || (channel_name in channels))
+			continue
+		channels += channel_name
+	if(length(channels) > AI_AGENT_MAX_RADIO_CHANNELS)
+		return null
+	for(var/channel_name in channels)
+		if(!istext(channel_name) || !length(channel_name) || length(channel_name) > AI_AGENT_MAX_RADIO_CHANNEL_LENGTH)
+			return null
+	return channels
 
 /// Preserve law order and text; ion laws have no stable numeric identifier.
 /datum/controller/subsystem/ai_agent/proc/serialize_laws(datum/ai_laws/lawset)
@@ -2208,3 +2241,5 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_MAX_ALERT_ENTRIES
 #undef AI_AGENT_MAX_ALERT_CAMERAS
 #undef AI_AGENT_ANNOUNCEMENT_COOLDOWN
+#undef AI_AGENT_MAX_RADIO_CHANNELS
+#undef AI_AGENT_MAX_RADIO_CHANNEL_LENGTH

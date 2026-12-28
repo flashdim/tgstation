@@ -768,13 +768,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	var/list/channels = list()
 	if(ai_radio.get_frequency() == FREQ_COMMON)
 		channels += RADIO_CHANNEL_COMMON
-	for(var/channel_name as anything in ai_radio.channels)
+	for(var/channel_name in ai_radio.channels)
 		if(!ai_radio.channels[channel_name] || (channel_name in channels))
 			continue
 		channels += channel_name
 	if(length(channels) > AI_AGENT_MAX_RADIO_CHANNELS)
 		return null
-	for(var/channel_name as anything in channels)
+	for(var/channel_name in channels)
 		if(!istext(channel_name) || !length(channel_name) || length(channel_name) > AI_AGENT_MAX_RADIO_CHANNEL_LENGTH)
 			return null
 	return channels

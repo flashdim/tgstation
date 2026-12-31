@@ -165,7 +165,8 @@
 	controller.action_cooldowns = list()
 	ensure_serviceable(pad)
 	pad.on_network = TRUE
-	pad.holo_calls.Cut() // clear any lingering calls from prior tests
+	if(pad.holo_calls)
+		pad.holo_calls.Cut() // clear any lingering calls from prior tests
 	var/list/idle_tags = controller.holopad_snapshot_state(pad)
 	TEST_ASSERT(length(idle_tags) == 0, "A powered, networked pad with no calls and no hologram must report no tags")
 
@@ -192,8 +193,10 @@
 		TEST_ASSERT("incoming_call" in call_tags, "A pad with queued calls must report incoming_call")
 
 	// Clean up: disconnect any lingering holocalls so Destroy() is clean.
-	for(var/datum/holocall/lingering as anything in pad.holo_calls)
-		if(!QDELETED(lingering))
-			qdel(lingering)
-	pad.holo_calls.Cut()
-	caller_pad.holo_calls.Cut()
+	if(pad.holo_calls)
+		for(var/datum/holocall/lingering as anything in pad.holo_calls)
+			if(!QDELETED(lingering))
+				qdel(lingering)
+		pad.holo_calls.Cut()
+	if(caller_pad.holo_calls)
+		caller_pad.holo_calls.Cut()

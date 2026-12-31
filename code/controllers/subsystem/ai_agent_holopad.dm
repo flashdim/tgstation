@@ -94,23 +94,23 @@
 		if(!pad_turf || pad_turf != view_turf)
 			continue
 
-		for(var/datum/holocall/call as anything in pad.holo_calls)
-			if(QDELETED(call) || call == last_emitted_call)
+		for(var/datum/holocall/holo_call as anything in pad.holo_calls)
+			if(QDELETED(holo_call) || holo_call == last_emitted_call)
 				continue
 
-			var/ref_key = REF(call)
+			var/ref_key = REF(holo_call)
 			if(ref_key in emitted_holocall_refs)
 				continue
 
 			emitted_holocall_refs += ref_key
-			last_emitted_call = call
+			last_emitted_call = holo_call
 
-			var/mob/living/caller = call.user
-			if(!caller || QDELETED(caller))
+			var/mob/living/caller_mob = holo_call.user
+			if(!caller_mob || QDELETED(caller_mob))
 				continue
 
-			var/caller_name = ai.sanitize_agent_text(caller.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
-			var/caller_job = caller.mind?.assigned_role?.title || "Unknown"
+			var/caller_name = ai.sanitize_agent_text(caller_mob.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
+			var/caller_job = caller_mob.mind?.assigned_role?.title || "Unknown"
 			caller_job = ai.sanitize_agent_text(caller_job, AI_AGENT_HOLOPAD_NAME_LIMIT)
 
 			var/list/event = list(

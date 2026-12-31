@@ -1481,8 +1481,6 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 /// consulted because start() defers through timers this synchronous path cannot observe.
 /datum/controller/subsystem/ai_agent/proc/handle_agent_trigger_fire_alarm(list/action, action_index)
 	var/list/resolution = resolve_agent_fire_alarm(action["device_ref"])
-	if(action_type in list("call_holopad", "hangup_holopad", "project_on_holopad", "project_off_holopad"))
-		return action["target_ref"]
 	if(!resolution["target"])
 		return agent_action_result("trigger_fire_alarm", action_index, FALSE, resolution["reason"])
 	var/obj/machinery/firealarm/alarm_panel = resolution["target"]

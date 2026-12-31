@@ -682,7 +682,7 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 		set_can_hear_flags(CAN_HEAR_MASTERS, set_flag = FALSE)
 	if(holorays)
 		qdel(holorays[user])
-		LAZYLEMOVE(holorays, user)
+		LAZYREMOVE(holorays, user)
 	SetLightsAndPower()
 	return TRUE
 

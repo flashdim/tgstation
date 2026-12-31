@@ -14,9 +14,9 @@
 	pad.on_network = TRUE
 
 /// Creates a real holocall from a human to the target pad so holo_calls has data for hangup_all_calls().
-/datum/unit_test/ai_agent_holopad/proc/make_call(mob/living/carbon/human/caller, obj/machinery/holopad/calling_pad, obj/machinery/holopad/target_pad)
+/datum/unit_test/ai_agent_holopad/proc/make_call(mob/living/carbon/human/caller_mob, obj/machinery/holopad/calling_pad, obj/machinery/holopad/target_pad)
 	var/list/callees = list(target_pad)
-	var/datum/holocall/holo_call_datum = new(caller, calling_pad, callees)
+	var/datum/holocall/holo_call_datum = new(caller_mob, calling_pad, callees)
 	if(QDELETED(holo_call_datum))
 		return null
 	return holo_call_datum
@@ -37,14 +37,14 @@
 
 	// Pad 1: main serviceable pad for happy-path and rejection tests.
 	var/obj/machinery/holopad/pad = allocate(/obj/machinery/holopad, core_turf)
-	pad.c_tag = "Test Holopad"
+	pad.name = "Test Holopad"
 	ensure_serviceable(pad)
 	// Pad 2: second pad used as caller target for hangup test.
 	var/obj/machinery/holopad/caller_pad = allocate(/obj/machinery/holopad, core_turf)
-	caller_pad.c_tag = "Caller Holopad"
+	caller_pad.name = "Caller Holopad"
 	ensure_serviceable(caller_pad)
 	// Human stand-in as the caller mob for holocall creation.
-	var/mob/living/carbon/human/caller = allocate(/mob/living/carbon/human/consistent, core_turf)
+	var/mob/living/carbon/human/caller_mob = allocate(/mob/living/carbon/human/consistent, core_turf)
 
 	// Missing target_ref → invalid_args at validation edge.
 	controller.action_cooldowns = list()
@@ -146,15 +146,16 @@
 	// Hangup: queued call present → ok. Construct a real holocall to populate holo_calls.
 	controller.action_cooldowns = list()
 	pad.clear_holo(ai)
-	var/datum/holocall/queued_call = make_call(caller, caller_pad, pad)
+	var/datum/holocall/queued_call = make_call(caller_mob, caller_pad, pad)
 	if(queued_call)
 		var/list/hangup_results = controller.handle_tick_actions(list(
 			list("type" = "hangup_holopad", "target_ref" = REF(pad)),
 		))
 		TEST_ASSERT(hangup_results[1]["ok"], "Hangup must succeed when calls are queued")
 	else
-		// If the call datum could not be constructed (e.g. pad says fail), skip this assertion set gracefully.
-		TEST_ASSERT(TRUE, "Holocall fixture unavailable; hangup success path not exercised")
+		// If the call datum could not be constructed (e.g. pad says fail), fail loudly: the fixture is
+		// guaranteed serviceable, so an unreachable constructor means the test environment is broken.
+		fail("Holocall fixture could not be constructed; hangup success path not exercised")
 
 	// Snapshot tag reporting: additive per-device state tags for the holopad kind.
 	controller.action_cooldowns = list()
@@ -170,7 +171,7 @@
 
 	pad.is_operational = FALSE
 	var/list/unpowered_tags = controller.holopad_snapshot_state(pad)
-	TEST_ASSERT("no_power" in offline_tags || "no_power" in unpowered_tags, "An unpowered pad must report no_power")
+	TEST_ASSERT("no_power" in unpowered_tags, "An unpowered pad must report no_power")
 
 	ensure_serviceable(pad)
 	var/obj/effect/overlay/holo_pad_hologram/fake_holo = new(core_turf)
@@ -181,7 +182,7 @@
 
 	// incoming_call tag: add a call datum to holo_calls.
 	ensure_serviceable(pad)
-	var/datum/holocall/tag_call = make_call(caller, caller_pad, pad)
+	var/datum/holocall/tag_call = make_call(caller_mob, caller_pad, pad)
 	if(tag_call)
 		var/list/call_tags = controller.holopad_snapshot_state(pad)
 		TEST_ASSERT("incoming_call" in call_tags, "A pad with queued calls must report incoming_call")

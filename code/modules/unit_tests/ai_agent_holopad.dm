@@ -76,10 +76,12 @@
 		list("type" = "project_on_holopad", "target_ref" = REF(pad)),
 		list("type" = "project_off_holopad", "target_ref" = REF(pad)),
 	))
-	TEST_ASSERT_EQUAL(unpowered_results[1]["reason"], "not_available", "An unpowered pad must refuse call_holopad")
-	TEST_ASSERT_EQUAL(unpowered_results[2]["reason"], "not_available", "An unpowered pad must refuse hangup_holopad")
-	TEST_ASSERT_EQUAL(unpowered_results[3]["reason"], "not_available", "An unpowered pad must refuse project_on_holopad")
-	TEST_ASSERT_EQUAL(unpowered_results[4]["reason"], "not_available", "An unpowered pad must refuse project_off_holopad")
+	TEST_ASSERT_EQUAL(length(unpowered_results), 4, "All four unpowered pad actions must be processed")
+	if(length(unpowered_results) >= 4)
+		TEST_ASSERT_EQUAL(unpowered_results[1]["reason"], "not_available", "An unpowered pad must refuse call_holopad")
+		TEST_ASSERT_EQUAL(unpowered_results[2]["reason"], "not_available", "An unpowered pad must refuse hangup_holopad")
+		TEST_ASSERT_EQUAL(unpowered_results[3]["reason"], "not_available", "An unpowered pad must refuse project_on_holopad")
+		TEST_ASSERT_EQUAL(unpowered_results[4]["reason"], "not_available", "An unpowered pad must refuse project_off_holopad")
 
 	// Off-network pad: project_on must fail; the others check is_operational only.
 	controller.action_cooldowns = list()

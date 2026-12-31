@@ -193,10 +193,12 @@
 		TEST_ASSERT("incoming_call" in call_tags, "A pad with queued calls must report incoming_call")
 
 	// Clean up: disconnect any lingering holocalls so Destroy() is clean.
-	if(pad.holo_calls)
-		for(var/datum/holocall/lingering as anything in pad.holo_calls)
+	var/list/pad_calls = pad.holo_calls
+	if(pad_calls)
+		for(var/datum/holocall/lingering as anything in pad_calls)
 			if(!QDELETED(lingering))
 				qdel(lingering)
-		pad.holo_calls.Cut()
-	if(caller_pad.holo_calls)
-		caller_pad.holo_calls.Cut()
+		pad_calls.Cut()
+	var/list/caller_calls = caller_pad.holo_calls
+	if(caller_calls)
+		caller_calls.Cut()

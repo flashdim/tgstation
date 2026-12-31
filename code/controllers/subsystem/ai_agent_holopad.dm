@@ -54,7 +54,8 @@
 	if(!pad.is_operational || !pad.on_network)
 		return agent_action_result("project_on_holopad", action_index, FALSE, "not_available")
 
-	if(istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+	// Check if already projecting (masters may be null if never initialized)
+	if(pad.masters && istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
 		return agent_action_result("project_on_holopad", action_index, FALSE, "failed")
 
 	pad.attack_ai_secondary(ai)
@@ -73,7 +74,8 @@
 	if(!pad.is_operational || !LAZYLEN(pad.masters))
 		return agent_action_result("project_off_holopad", action_index, FALSE, "not_available")
 
-	if(!istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+	// Defensive check: masters should exist if LAZYLEN > 0, but guard anyway
+	if(!pad.masters || !istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
 		return agent_action_result("project_off_holopad", action_index, FALSE, "failed")
 
 	pad.clear_holo(ai)

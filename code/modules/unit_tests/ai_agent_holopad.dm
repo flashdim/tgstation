@@ -155,7 +155,7 @@
 	else
 		// If the call datum could not be constructed (e.g. pad says fail), fail loudly: the fixture is
 		// guaranteed serviceable, so an unreachable constructor means the test environment is broken.
-		fail("Holocall fixture could not be constructed; hangup success path not exercised")
+		TEST_FAIL("Holocall fixture could not be constructed; hangup success path not exercised")
 
 	// Snapshot tag reporting: additive per-device state tags for the holopad kind.
 	controller.action_cooldowns = list()

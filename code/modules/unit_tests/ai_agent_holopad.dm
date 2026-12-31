@@ -39,11 +39,13 @@
 	var/obj/machinery/holopad/pad = allocate(/obj/machinery/holopad, core_turf)
 	pad.name = "Test Holopad"
 	pad.masters = list()  // Initialize masters list to prevent bad index errors
+	pad.holo_calls = list()  // Initialize holo_calls list to prevent null.Cut() errors
 	ensure_serviceable(pad)
 	// Pad 2: second pad used as caller target for hangup test.
 	var/obj/machinery/holopad/caller_pad = allocate(/obj/machinery/holopad, core_turf)
 	caller_pad.name = "Caller Holopad"
 	caller_pad.masters = list()  // Initialize masters list
+	caller_pad.holo_calls = list()  // Initialize holo_calls list
 	ensure_serviceable(caller_pad)
 	// Human stand-in as the caller mob for holocall creation.
 	var/mob/living/carbon/human/caller_mob = allocate(/mob/living/carbon/human/consistent, core_turf)

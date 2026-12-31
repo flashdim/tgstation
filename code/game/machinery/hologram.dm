@@ -654,7 +654,8 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 	return TRUE
 
 /obj/machinery/holopad/proc/clear_holo(datum/owner)
-	qdel(masters[owner])
+	if(masters)
+		qdel(masters[owner])
 	unset_holo(owner)
 	return TRUE
 /**

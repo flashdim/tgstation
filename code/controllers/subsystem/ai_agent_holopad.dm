@@ -1,0 +1,127 @@
+/// Holopad action handlers for AI agent dispatcher (#76)
+///
+/// Four additive v1 actions (call, hangup, project_on, project_off), snapshot perception
+/// for kind == "holopad", and holopad_call event serialization from queued datum/holocalls.
+
+#define AI_AGENT_HOLOPAD_NAME_LIMIT 64
+
+/datum/controller/subsystem/ai_agent
+	/// Track emitted holocall refs to prevent duplicates in tick events
+	var/list/emitted_holocall_refs = list()
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_call_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("call_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("call_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational)
+		return agent_action_result("call_holopad", action_index, FALSE, "not_available")
+
+	pad.attack_ai_secondary(ai)
+	return agent_action_result("call_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_hangup_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("hangup_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("hangup_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !LAZYLEN(pad.holo_calls))
+		return agent_action_result("hangup_holopad", action_index, FALSE, "not_available")
+
+	pad.hangup_all_calls()
+	return agent_action_result("hangup_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_project_on_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("project_on_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("project_on_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !pad.on_network)
+		return agent_action_result("project_on_holopad", action_index, FALSE, "not_available")
+
+	if(istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+		return agent_action_result("project_on_holopad", action_index, FALSE, "failed")
+
+	pad.attack_ai_secondary(ai)
+	return agent_action_result("project_on_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_project_off_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("project_off_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("project_off_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !LAZYLEN(pad.masters))
+		return agent_action_result("project_off_holopad", action_index, FALSE, "not_available")
+
+	if(!istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+		return agent_action_result("project_off_holopad", action_index, FALSE, "failed")
+
+	pad.clear_holo(ai)
+	return agent_action_result("project_off_holopad", action_index, TRUE)
+
+/// Emit holopad_call events from visible pads with queued incoming calls (#76).
+/// Called during tick construction after build_tick_snapshot to serialize untrusted caller data.
+/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai, obj/machinery/camera/source_camera, turf/view_turf)
+	if(!istype(ai, /mob/living/silicon/ai/agent_controlled))
+		return
+
+	var/static/datum/holocall/last_emitted_call = null
+	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type(/obj/machinery/holopad))
+		if(QDELETED(pad) || !pad.is_operational || !LAZYLEN(pad.holo_calls))
+			continue
+
+		var/turf/pad_turf = get_turf(pad)
+		if(!pad_turf || pad_turf != view_turf)
+			continue
+
+		for(var/datum/holocall/call as anything in pad.holo_calls)
+			if(QDELETED(call) || call == last_emitted_call)
+				continue
+
+			var/ref_key = REF(call)
+			if(ref_key in emitted_holocall_refs)
+				continue
+
+			emitted_holocall_refs += ref_key
+			last_emitted_call = call
+
+			var/mob/living/caller = call.user
+			if(!caller || QDELETED(caller))
+				continue
+
+			var/caller_name = ai.sanitize_agent_text(caller.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
+			var/caller_job = caller.mind?.assigned_role?.title || "Unknown"
+			caller_job = ai.sanitize_agent_text(caller_job, AI_AGENT_HOLOPAD_NAME_LIMIT)
+
+			var/list/event = list(
+				"type" = "holopad_call",
+				"time" = world.time / 10,
+				"source" = caller_name,
+				"job" = caller_job,
+				"text" = "Incoming call from [caller_name]",
+				"ref" = REF(pad)
+			)
+
+			ai.enqueue_agent_event(event)
+
+#undef AI_AGENT_HOLOPAD_NAME_LIMIT

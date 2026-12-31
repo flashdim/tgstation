@@ -154,7 +154,7 @@
 		TEST_ASSERT(hangup_results[1]["ok"], "Hangup must succeed when calls are queued")
 	else
 		// If the call datum could not be constructed (e.g. pad says fail), skip this assertion set gracefully.
-	(TEST_ASSERT(TRUE, "Holocall fixture unavailable; hangup success path not exercised"))
+		TEST_ASSERT(TRUE, "Holocall fixture unavailable; hangup success path not exercised")
 
 	// Snapshot tag reporting: additive per-device state tags for the holopad kind.
 	controller.action_cooldowns = list()

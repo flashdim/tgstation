@@ -81,7 +81,7 @@
 		world.log << "DEBUG unpowered_results length=[length(unpowered_results)]"
 		for(var/i in 1 to length(unpowered_results))
 			var/list/result = unpowered_results[i]
-			world.log << "DEBUG result[[i]]: type=[result["type"]] ok=[result["ok"]] reason=[result["reason"]]"
+			world.log << "DEBUG result at [i]: type=[result["type"]] ok=[result["ok"]] reason=[result["reason"]]"
 	TEST_ASSERT_EQUAL(length(unpowered_results), 4, "All four unpowered pad actions must be processed")
 	if(length(unpowered_results) >= 4)
 		TEST_ASSERT_EQUAL(unpowered_results[1]["reason"], "not_available", "An unpowered pad must refuse call_holopad")

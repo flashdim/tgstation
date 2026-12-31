@@ -44,7 +44,7 @@
 	caller_pad.c_tag = "Caller Holopad"
 	ensure_serviceable(caller_pad)
 	// Human stand-in as the caller mob for holocall creation.
-	var/mob/living/carbon/human/caller = allocate(/mob/living/carbon/human, core_turf)
+	var/mob/living/carbon/human/caller = allocate(/mob/living/carbon/human/consistent, core_turf)
 
 	// Missing target_ref → invalid_args at validation edge.
 	controller.action_cooldowns = list()

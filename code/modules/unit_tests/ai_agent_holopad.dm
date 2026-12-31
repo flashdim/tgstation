@@ -16,10 +16,10 @@
 /// Creates a real holocall from a human to the target pad so holo_calls has data for hangup_all_calls().
 /datum/unit_test/ai_agent_holopad/proc/make_call(mob/living/carbon/human/caller, obj/machinery/holopad/calling_pad, obj/machinery/holopad/target_pad)
 	var/list/callees = list(target_pad)
-	var/datum/holocall/call = new(caller, calling_pad, callees)
-	if(QDELETED(call))
+	var/datum/holocall/holo_call_datum = new(caller, calling_pad, callees)
+	if(QDELETED(holo_call_datum))
 		return null
-	return call
+	return holo_call_datum
 
 /datum/unit_test/ai_agent_holopad/Run()
 	allocate(/datum/ai_agent_test_config_guard)

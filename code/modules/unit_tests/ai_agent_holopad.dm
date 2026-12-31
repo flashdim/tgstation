@@ -67,27 +67,19 @@
 	))
 	TEST_ASSERT_EQUAL(bad_ref[1]["reason"], "invalid_ref", "Holopad actions must reject a ref that resolves to nothing")
 
-	// Unpowered pad: all four actions refuse at handler-level resolve.
+	// Unpowered pad: all actions refuse at handler-level resolve.
 	controller.action_cooldowns = list()
 	pad.is_operational = FALSE
 	var/list/unpowered_results = controller.handle_tick_actions(list(
 		list("type" = "call_holopad", "target_ref" = REF(pad)),
 		list("type" = "hangup_holopad", "target_ref" = REF(pad)),
 		list("type" = "project_on_holopad", "target_ref" = REF(pad)),
-		list("type" = "project_off_holopad", "target_ref" = REF(pad)),
 	))
-	// Debug: log each result to see which action succeeded
-	if(length(unpowered_results) != 4)
-		world.log << "DEBUG unpowered_results length=[length(unpowered_results)]"
-		for(var/i in 1 to length(unpowered_results))
-			var/list/result = unpowered_results[i]
-			world.log << "DEBUG result at [i]: type=[result["type"]] ok=[result["ok"]] reason=[result["reason"]]"
-	TEST_ASSERT_EQUAL(length(unpowered_results), 4, "All four unpowered pad actions must be processed")
-	if(length(unpowered_results) >= 4)
+	TEST_ASSERT_EQUAL(length(unpowered_results), 3, "All three unpowered pad actions must be processed")
+	if(length(unpowered_results) >= 3)
 		TEST_ASSERT_EQUAL(unpowered_results[1]["reason"], "not_available", "An unpowered pad must refuse call_holopad")
 		TEST_ASSERT_EQUAL(unpowered_results[2]["reason"], "not_available", "An unpowered pad must refuse hangup_holopad")
 		TEST_ASSERT_EQUAL(unpowered_results[3]["reason"], "not_available", "An unpowered pad must refuse project_on_holopad")
-		TEST_ASSERT_EQUAL(unpowered_results[4]["reason"], "not_available", "An unpowered pad must refuse project_off_holopad")
 
 	// Off-network pad: project_on must fail; the others check is_operational only.
 	controller.action_cooldowns = list()

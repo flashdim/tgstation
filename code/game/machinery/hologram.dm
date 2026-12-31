@@ -680,8 +680,9 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 	LAZYREMOVE(masters, user) // Discard AI from the list of those who use holopad
 	if(!LAZYLEN(masters))
 		set_can_hear_flags(CAN_HEAR_MASTERS, set_flag = FALSE)
-	qdel(holorays[user])
-	LAZYREMOVE(holorays, user)
+	if(holorays)
+		qdel(holorays[user])
+		LAZYLEMOVE(holorays, user)
 	SetLightsAndPower()
 	return TRUE
 

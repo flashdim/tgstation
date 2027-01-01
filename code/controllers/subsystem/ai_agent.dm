@@ -744,6 +744,14 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 			retrying with backoff.")
 		schedule_retry()
 		return null
+	
+	// Emit holopad_call events from queued incoming calls (#76)
+	if(agent_ai)
+		var/mob/eye/camera/ai/eye = agent_ai.eyeobj
+		if(eye)
+			var/turf/view_turf = get_turf(eye)
+			emit_holopad_call_events(agent_ai, eye, view_turf)
+	
 	var/list/payload = list("laws" = laws, "status" = status, "camera" = camera, "snapshot" = snapshot)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))

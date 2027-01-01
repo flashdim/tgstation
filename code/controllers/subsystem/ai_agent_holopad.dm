@@ -67,6 +67,13 @@
 	if(!pad.is_operational || !pad.on_network)
 		return agent_action_result("project_on_holopad", action_index, FALSE, "not_available")
 
+	// Answer any incoming calls on this pad before projecting
+	for(var/datum/holocall/incoming_call as anything in pad.holo_calls)
+		if(incoming_call.connected_holopad)
+			continue // Already answered by another pad
+		incoming_call.Answer(pad)
+		break // Only answer the first one
+
 	// Check if already projecting (masters may be null if never initialized)
 	if(pad.masters && istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
 		return agent_action_result("project_on_holopad", action_index, FALSE, "failed")

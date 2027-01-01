@@ -709,6 +709,9 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 	if(!isliving(owner))
 		return TRUE
 	var/mob/living/user = owner
+	// Agent-controlled AIs don't have a client but are always valid
+	if(istype(user, /mob/living/silicon/ai/agent_controlled))
+		return !user.incapacitated
 	if(user.incapacitated || !user.client)
 		return FALSE
 	return TRUE

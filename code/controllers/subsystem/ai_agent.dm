@@ -1240,7 +1240,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"trigger_fire_alarm" = "handle_agent_trigger_fire_alarm",
 		"reset_fire_alarm" = "handle_agent_reset_fire_alarm",
 		"set_fire_alarm_auto_detect" = "handle_agent_set_fire_alarm_auto_detect",
-		"call_holopad" = "handle_agent_call_holopad",
+		"speak_via_holopad" = "handle_agent_speak_via_holopad",
 		"hangup_holopad" = "handle_agent_hangup_holopad",
 		"project_on_holopad" = "handle_agent_project_on_holopad",
 		"project_off_holopad" = "handle_agent_project_off_holopad",
@@ -1287,7 +1287,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["console_ref"]
 	if(action_type in list("trigger_fire_alarm", "reset_fire_alarm", "set_fire_alarm_auto_detect"))
 		return action["device_ref"]
-	if(action_type in list("call_holopad", "hangup_holopad", "project_on_holopad", "project_off_holopad"))
+	if(action_type in list("hangup_holopad", "project_on_holopad", "project_off_holopad"))
 		return action["target_ref"]
 	return null
 
@@ -2057,7 +2057,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"trigger_fire_alarm" = list("device_ref"),
 		"reset_fire_alarm" = list("device_ref"),
 		"set_fire_alarm_auto_detect" = list("device_ref", "state"),
-		"call_holopad" = list("target_ref"),
+		"speak_via_holopad" = list("message"),
 		"hangup_holopad" = list("target_ref"),
 		"project_on_holopad" = list("target_ref"),
 		"project_off_holopad" = list("target_ref"),

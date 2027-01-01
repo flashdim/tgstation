@@ -1,6 +1,6 @@
 /// Holopad action handlers for AI agent dispatcher (#76)
 ///
-/// Four additive v1 actions (call, hangup, project_on, project_off), snapshot perception
+/// Four additive v1 actions (speak, hangup, project_on, project_off), snapshot perception
 /// for kind == "holopad", and holopad_call event serialization from queued datum/holocalls.
 
 #define AI_AGENT_HOLOPAD_NAME_LIMIT 64
@@ -9,21 +9,34 @@
 	/// Track emitted holocall refs to prevent duplicates in tick events
 	var/list/emitted_holocall_refs = list()
 
-/datum/controller/subsystem/ai_agent/proc/handle_agent_call_holopad(list/action, action_index)
+/// Speaks through the AI's active holopad projection (#76 follow-up; replaces the mislabeled
+/// call_holopad, which only re-toggled the projection and never dialed -- queuing a real holocall
+/// requires a living caller standing on the pad, which an AI can never be).
+/datum/controller/subsystem/ai_agent/proc/handle_agent_speak_via_holopad(list/action, action_index)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	if(QDELETED(ai) || ai.stat == DEAD)
-		return agent_action_result("call_holopad", action_index, FALSE, "dead")
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "dead")
 
-	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
-	if(!istype(resolved, /list) || !resolved["target"])
-		return agent_action_result("call_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+	// Same speech guards as say_radio: sanitize first (holopad_talk speaks unsanitized), then
+	// reject empty/IC-filtered/emote-formatted payloads. Validation precedes world-state checks
+	// so malformed actions fail deterministically regardless of projection state.
+	var/message = trim(ai.sanitize_agent_text(action["message"], 500))
+	if(!length(message))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
+	if(is_ic_filtered(message) || is_soft_ic_filtered(message))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
+	if(ai.get_message_mods(message, list()) != message || findtext(message, "*"))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
 
-	var/obj/machinery/holopad/pad = resolved["target"]
-	if(!pad.is_operational)
-		return agent_action_result("call_holopad", action_index, FALSE, "not_available")
+	// holopad_talk() needs an active projection owned by this AI (ai.current is set/cleared by
+	// set_holo/unset_holo); refuse cleanly without one instead of surfacing its to_chat warning.
+	var/obj/machinery/holopad/pad = ai.current
+	if(!istype(pad) || !pad.is_operational || !LAZYLEN(pad.masters) || !pad.masters[ai])
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "not_available")
 
-	pad.attack_ai_secondary(ai)
-	return agent_action_result("call_holopad", action_index, TRUE)
+	// Logs "HOLOPAD in [area]" via log_sayverb_talk and speaks through the hologram overlay.
+	ai.holopad_talk(message)
+	return agent_action_result("speak_via_holopad", action_index, TRUE)
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_hangup_holopad(list/action, action_index)
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai

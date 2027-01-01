@@ -12,6 +12,10 @@
 #define AI_AGENT_MAX_RADIO_CHANNELS 32
 #define AI_AGENT_MAX_RADIO_CHANNEL_LENGTH 64
 #define AI_AGENT_ACTION_COOLDOWN (1 SECONDS)
+/// Periodic full re-send of the camera destination catalog. The delta protocol assumes the
+/// agent retained its cached catalog, but an agent restart is invisible to this subsystem;
+/// without a periodic anchor the agent could wait forever for a list it never saw.
+#define AI_AGENT_CAMERA_DESTINATIONS_RESYNC_DS (60 SECONDS)
 #define AI_AGENT_DOOR_ACTION_COOLDOWN (5 SECONDS)
 #define AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN (1 SECONDS)
 #define AI_AGENT_STATION_NAME_LIMIT 80
@@ -44,6 +48,8 @@ SUBSYSTEM_DEF(ai_agent)
 	var/list/last_camera_destinations
 	var/last_camera_destinations_truncated = FALSE
 	var/camera_destinations_initialized = FALSE
+	/// World.time at which the next tick must carry the full destination catalog again.
+	var/next_camera_destinations_resync_at = 0
 	var/list/in_flight_camera_destinations
 	var/in_flight_camera_destinations_truncated = FALSE
 	var/in_flight_camera_destinations_included = FALSE
@@ -141,6 +147,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	last_camera_destinations = null
 	last_camera_destinations_truncated = FALSE
 	camera_destinations_initialized = FALSE
+	next_camera_destinations_resync_at = 0
 	in_flight_camera_destinations = null
 	in_flight_camera_destinations_truncated = FALSE
 	in_flight_camera_destinations_included = FALSE
@@ -355,6 +362,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(reset_complete)
 		reset_pending = FALSE
 		personality_presets_pending = TRUE
+		// A completed reset means the agent rebuilt its session state from scratch, so any
+		// destinations baseline this subsystem kept from before the reset is stale. Force the
+		// next tick to carry the full catalog again instead of trusting the delta protocol.
+		camera_destinations_initialized = FALSE
+		last_camera_destinations = null
+		last_camera_destinations_truncated = FALSE
+		next_camera_destinations_resync_at = 0
 		retry_delay = 1 SECONDS
 	else
 		report_failure("AI agent reset failed; retrying with backoff.")
@@ -455,9 +469,11 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	result -= "destinations_delta"
 	result -= "destinations_truncated"
 
-	if(!camera_destinations_initialized || truncated != last_camera_destinations_truncated)
+	if(!camera_destinations_initialized || truncated != last_camera_destinations_truncated ||
+		world.time >= next_camera_destinations_resync_at)
 		result["destinations"] = destinations
 		result["destinations_truncated"] = truncated
+		next_camera_destinations_resync_at = world.time + AI_AGENT_CAMERA_DESTINATIONS_RESYNC_DS
 		return result
 
 	if(json_encode(destinations) == json_encode(last_camera_destinations))

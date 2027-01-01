@@ -80,6 +80,13 @@
 	incomplete_camera = controller.prepare_tick_camera_destinations(camera, updated_destinations, TRUE)
 	TEST_ASSERT(!("destinations" in incomplete_camera), "An unchanged truncated catalog should be omitted")
 
+	// An agent process restart is invisible to this subsystem: once the resync deadline has
+	// passed, even an unchanged catalog must go out in full so a restarted agent re-anchors
+	// without waiting for a camera-network change to break the delta comparison.
+	controller.next_camera_destinations_resync_at = 0
+	var/list/resynced_camera = controller.prepare_tick_camera_destinations(camera, updated_destinations, TRUE)
+	TEST_ASSERT("destinations" in resynced_camera, "An expired resync deadline must re-anchor the catalog even when unchanged")
+
 /datum/unit_test/ai_agent_jump_to_camera
 
 /datum/unit_test/ai_agent_jump_to_camera/proc/jump(datum/controller/subsystem/ai_agent/controller, target_ref)

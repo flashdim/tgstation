@@ -103,7 +103,7 @@
 		return
 
 	var/static/datum/holocall/last_emitted_call = null
-	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type(/obj/machinery/holopad))
+	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type_and_subtypes(/obj/machinery/holopad))
 		if(QDELETED(pad) || !pad.is_operational || !LAZYLEN(pad.holo_calls))
 			continue
 

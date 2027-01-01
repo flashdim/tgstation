@@ -626,6 +626,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 				if(!append_snapshot_entity(snapshot, records_console, "records_console", state, eye, visible_turfs))
 					return snapshot
 
+			else if(istype(target, /obj/machinery/holopad))
+				var/obj/machinery/holopad/pad = target
+				if(pad.invisibility > eye.see_invisible)
+					continue
+				var/list/state = holopad_snapshot_state(pad)
+				if(!append_snapshot_entity(snapshot, pad, "holopad", state, eye, visible_turfs))
+					return snapshot
 	return snapshot
 
 /datum/controller/subsystem/ai_agent/proc/is_snapshot_alarm(atom/target)
@@ -737,6 +744,20 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 			retrying with backoff.")
 		schedule_retry()
 		return null
+	
+	// Emit holopad_call events from queued incoming calls (#76)
+	if(agent_ai && can_perceive_camera())
+		var/mob/eye/camera/ai/eye = agent_ai.eyeobj
+		if(eye)
+			var/list/eye_visible_turfs = get_eye_visible_turfs()
+			if(islist(eye_visible_turfs))
+				var/list/visible_turfs = list()
+				for(var/turf/seen_turf as anything in eye_visible_turfs)
+					if(!is_camera_visible_turf(seen_turf))
+						continue
+					visible_turfs += seen_turf
+				if(length(visible_turfs))
+					emit_holopad_call_events(agent_ai, eye, visible_turfs)
 	var/list/payload = list("laws" = laws, "status" = status, "camera" = camera, "snapshot" = snapshot)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))
@@ -1219,6 +1240,10 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"trigger_fire_alarm" = "handle_agent_trigger_fire_alarm",
 		"reset_fire_alarm" = "handle_agent_reset_fire_alarm",
 		"set_fire_alarm_auto_detect" = "handle_agent_set_fire_alarm_auto_detect",
+		"speak_via_holopad" = "handle_agent_speak_via_holopad",
+		"hangup_holopad" = "handle_agent_hangup_holopad",
+		"project_on_holopad" = "handle_agent_project_on_holopad",
+		"project_off_holopad" = "handle_agent_project_off_holopad",
 	)
 	return action_handlers[action_type]
 
@@ -1262,6 +1287,8 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return action["console_ref"]
 	if(action_type in list("trigger_fire_alarm", "reset_fire_alarm", "set_fire_alarm_auto_detect"))
 		return action["device_ref"]
+	if(action_type in list("hangup_holopad", "project_on_holopad", "project_off_holopad"))
+		return action["target_ref"]
 	return null
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_action_disabled(list/action, action_index)
@@ -2030,6 +2057,10 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		"trigger_fire_alarm" = list("device_ref"),
 		"reset_fire_alarm" = list("device_ref"),
 		"set_fire_alarm_auto_detect" = list("device_ref", "state"),
+		"speak_via_holopad" = list("message"),
+		"hangup_holopad" = list("target_ref"),
+		"project_on_holopad" = list("target_ref"),
+		"project_off_holopad" = list("target_ref"),
 		"toggle_camera_light" = list(),
 		"toggle_sensors" = list(),
 		"set_core_display" = list("option"),
@@ -2243,3 +2274,16 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_ANNOUNCEMENT_COOLDOWN
 #undef AI_AGENT_MAX_RADIO_CHANNELS
 #undef AI_AGENT_MAX_RADIO_CHANNEL_LENGTH
+
+/// Return state tags for a holopad entity from snapshot (power/network/projecting/calls).
+/datum/controller/subsystem/ai_agent/proc/holopad_snapshot_state(obj/machinery/holopad/pad)
+	var/list/state = list()
+	if(!pad.is_operational)
+		state += "no_power"
+	else if(!pad.on_network)
+		state += "not_connected"
+	if(LAZYLEN(pad.masters))
+		state += "projecting"
+	if(LAZYLEN(pad.holo_calls))
+		state += "incoming_call"
+	return state

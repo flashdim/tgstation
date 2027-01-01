@@ -1,0 +1,144 @@
+/// Holopad action handlers for AI agent dispatcher (#76)
+///
+/// Four additive v1 actions (speak, hangup, project_on, project_off), snapshot perception
+/// for kind == "holopad", and holopad_call event serialization from queued datum/holocalls.
+
+#define AI_AGENT_HOLOPAD_NAME_LIMIT 64
+
+/datum/controller/subsystem/ai_agent
+	/// Track emitted holocall refs to prevent duplicates in tick events
+	var/list/emitted_holocall_refs = list()
+
+/// Speaks through the AI's active holopad projection (#76 follow-up; replaces the mislabeled
+/// call_holopad, which only re-toggled the projection and never dialed -- queuing a real holocall
+/// requires a living caller standing on the pad, which an AI can never be).
+/datum/controller/subsystem/ai_agent/proc/handle_agent_speak_via_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "dead")
+
+	// Same speech guards as say_radio: sanitize first (holopad_talk speaks unsanitized), then
+	// reject empty/IC-filtered/emote-formatted payloads. Validation precedes world-state checks
+	// so malformed actions fail deterministically regardless of projection state.
+	var/message = trim(ai.sanitize_agent_text(action["message"], 500))
+	if(!length(message))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
+	if(is_ic_filtered(message) || is_soft_ic_filtered(message))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
+	if(ai.get_message_mods(message, list()) != message || findtext(message, "*"))
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "invalid_args")
+
+	// holopad_talk() needs an active projection owned by this AI (ai.current is set/cleared by
+	// set_holo/unset_holo); refuse cleanly without one instead of surfacing its to_chat warning.
+	var/obj/machinery/holopad/pad = ai.current
+	if(!istype(pad) || !pad.is_operational || !LAZYLEN(pad.masters) || !pad.masters[ai])
+		return agent_action_result("speak_via_holopad", action_index, FALSE, "not_available")
+
+	// Logs "HOLOPAD in [area]" via log_sayverb_talk and speaks through the hologram overlay.
+	ai.holopad_talk(message)
+	return agent_action_result("speak_via_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_hangup_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("hangup_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("hangup_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !LAZYLEN(pad.holo_calls))
+		return agent_action_result("hangup_holopad", action_index, FALSE, "not_available")
+
+	pad.hangup_all_calls()
+	return agent_action_result("hangup_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_project_on_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("project_on_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("project_on_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !pad.on_network)
+		return agent_action_result("project_on_holopad", action_index, FALSE, "not_available")
+
+	// Check if already projecting (masters may be null if never initialized)
+	if(pad.masters && istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+		return agent_action_result("project_on_holopad", action_index, FALSE, "failed")
+
+	pad.attack_ai_secondary(ai)
+	return agent_action_result("project_on_holopad", action_index, TRUE)
+
+/datum/controller/subsystem/ai_agent/proc/handle_agent_project_off_holopad(list/action, action_index)
+	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
+	if(QDELETED(ai) || ai.stat == DEAD)
+		return agent_action_result("project_off_holopad", action_index, FALSE, "dead")
+
+	var/list/resolved = resolve_action_target(action["target_ref"], /obj/machinery/holopad)
+	if(!istype(resolved, /list) || !resolved["target"])
+		return agent_action_result("project_off_holopad", action_index, FALSE, resolved?["reason"] || "invalid_ref")
+
+	var/obj/machinery/holopad/pad = resolved["target"]
+	if(!pad.is_operational || !LAZYLEN(pad.masters))
+		return agent_action_result("project_off_holopad", action_index, FALSE, "not_available")
+
+	// Defensive check: masters should exist if LAZYLEN > 0, but guard anyway
+	if(!pad.masters || !istype(pad.masters[ai], /obj/effect/overlay/holo_pad_hologram))
+		return agent_action_result("project_off_holopad", action_index, FALSE, "failed")
+
+	pad.clear_holo(ai)
+	return agent_action_result("project_off_holopad", action_index, TRUE)
+
+/// Emit holopad_call events from visible pads with queued incoming calls (#76).
+/// Called during tick construction after build_tick_snapshot to serialize untrusted caller data.
+/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai, obj/machinery/camera/source_camera, list/visible_turfs)
+	if(!istype(ai, /mob/living/silicon/ai/agent_controlled))
+		return
+	if(!islist(visible_turfs) || !length(visible_turfs))
+		return
+
+	var/static/datum/holocall/last_emitted_call = null
+	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type(/obj/machinery/holopad))
+		if(QDELETED(pad) || !pad.is_operational || !LAZYLEN(pad.holo_calls))
+			continue
+
+		var/turf/pad_turf = get_turf(pad)
+		if(!pad_turf || !(pad_turf in visible_turfs))
+			continue
+
+		for(var/datum/holocall/holo_call as anything in pad.holo_calls)
+			if(QDELETED(holo_call) || holo_call == last_emitted_call)
+				continue
+
+			var/ref_key = REF(holo_call)
+			if(ref_key in emitted_holocall_refs)
+				continue
+
+			emitted_holocall_refs += ref_key
+			last_emitted_call = holo_call
+
+			var/mob/living/caller_mob = holo_call.user
+			if(!caller_mob || QDELETED(caller_mob))
+				continue
+
+			var/caller_name = ai.sanitize_agent_text(caller_mob.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
+			var/caller_job = caller_mob.mind?.assigned_role?.title || "Unknown"
+			caller_job = ai.sanitize_agent_text(caller_job, AI_AGENT_HOLOPAD_NAME_LIMIT)
+
+			var/list/event = list(
+				"type" = "holopad_call",
+				"time" = world.time / 10,
+				"source" = caller_name,
+				"job" = caller_job,
+				"text" = "Incoming call from [caller_name]",
+				"ref" = REF(pad)
+			)
+
+			ai.enqueue_agent_event(event)
+
+#undef AI_AGENT_HOLOPAD_NAME_LIMIT

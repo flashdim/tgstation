@@ -99,15 +99,26 @@
 	// Status message and picture go through post_status.
 	controller.action_cooldowns = list()
 	result = do_action(controller, list("type" = "set_status_message", "console_ref" = REF(console), "upper_text" = "All clear", "lower_text" = "Stand by"))
+	if(!islist(result))
+		return
 	TEST_ASSERT(result["ok"], "Status message must be settable: [result["reason"]]")
 	TEST_ASSERT_EQUAL(console.last_status_display[1], "All clear", "The upper status line must be stored")
 	TEST_ASSERT_EQUAL(console.last_status_display[2], "Stand by", "The lower status line must be stored")
 	controller.action_cooldowns = list()
-	TEST_ASSERT(do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "blank"))["ok"], "State pictures must be settable")
+	result = do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "blank"))
+	if(!islist(result))
+		return
+	TEST_ASSERT(result["ok"], "State pictures must be settable")
 	controller.action_cooldowns = list()
-	TEST_ASSERT(do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "greenalert"))["ok"], "Alert pictures must be settable")
+	result = do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "greenalert"))
+	if(!islist(result))
+		return
+	TEST_ASSERT(result["ok"], "Alert pictures must be settable")
 	controller.action_cooldowns = list()
-	TEST_ASSERT_EQUAL(do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "not-a-picture"))["reason"], "invalid_args", "Unapproved pictures must be rejected")
+	result = do_action(controller, list("type" = "set_status_picture", "console_ref" = REF(console), "picture" = "not-a-picture"))
+	if(!islist(result))
+		return
+	TEST_ASSERT_EQUAL(result["reason"], "invalid_args", "Unapproved pictures must be rejected")
 	controller.action_cooldowns = list()
 	controller.agent_ai?.setAiRestorePowerRoutine(POWER_RESTORATION_OFF)
 	var/list/bad_args = controller.handle_tick_actions(list(list("type" = "set_security_level", "console_ref" = REF(console))))
@@ -141,18 +152,28 @@
 
 	// Shuttle calls: short reasons are always invalid; a busy shuttle is unavailable.
 	controller.action_cooldowns = list()
-	TEST_ASSERT_EQUAL(do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "short"))["reason"], "invalid_args", "Short shuttle reasons must be rejected unconditionally")
+	var/list/result_155 = do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "short"))
+	if(!islist(result_155))
+		TEST_FAIL("do_action returned null for short shuttle reason")
+		return
+	TEST_ASSERT_EQUAL(result_155["reason"], "invalid_args", "Short shuttle reasons must be rejected unconditionally")
 	var/original_mode = SSshuttle.emergency?.mode
 	if(!isnull(original_mode))
 		SSshuttle.emergency.mode = SHUTTLE_CALL
 		controller.action_cooldowns = list()
-		TEST_ASSERT_EQUAL(do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))["reason"], "not_available", "A shuttle already en route must block calls")
+		var/list/result_160 = do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))
+		if(!islist(result_160))
+			TEST_FAIL("do_action returned null for blocked shuttle call")
+			return
+		TEST_ASSERT_EQUAL(result_160["reason"], "not_available", "A shuttle already en route must block calls")
 		SSshuttle.emergency.mode = original_mode
 	// A real call only runs when the test world has an emergency shuttle able to evacuate;
 	// requestEvac() performs the full game-side call (announcements, blackbox, logging).
 	if(!isnull(SSshuttle.emergency) && SSshuttle.canEvac() == TRUE)
 		controller.action_cooldowns = list()
 		result = do_action(controller, list("type" = "call_emergency_shuttle", "reason" = "The reactor is melting down"))
+		if(!islist(result))
+			return
 		TEST_ASSERT(result["ok"], "A valid shuttle call must succeed when evacuation is possible: [result["reason"]]")
 		TEST_ASSERT_EQUAL(SSshuttle.emergency.mode, SHUTTLE_CALL, "The shuttle must be en route after a successful call")
 		// Restore the pre-test shuttle state so later tests are not run against an

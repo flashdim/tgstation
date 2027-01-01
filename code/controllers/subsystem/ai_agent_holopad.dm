@@ -148,4 +148,44 @@
 
 			ai.enqueue_agent_event(event)
 
+/// Emit holopad_presence_request events for pads with an unreported presence request (#76
+/// follow-up). Deliberately not gated on camera visibility: the point of a presence request is
+/// to prompt the agent to jump to the requester's area, which is what makes the pad visible in
+/// the first place. The pad ref may therefore not be in the current snapshot until the agent
+/// jumps; projecting before jumping fails action validation and the agent can retry after.
+/datum/controller/subsystem/ai_agent/proc/emit_holopad_presence_request_events(mob/living/silicon/ai/agent_controlled/ai)
+	if(!istype(ai, /mob/living/silicon/ai/agent_controlled))
+		return
+	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type_and_subtypes(/obj/machinery/holopad))
+		if(QDELETED(pad) || !pad.is_operational)
+			continue
+		var/mob/requester = pad.agent_presence_requester
+		if(!requester)
+			continue
+		if(QDELETED(requester))
+			// Requester left the round before we could report it; drop the stale slot.
+			pad.agent_presence_requester = null
+			pad.agent_presence_emitted = FALSE
+			continue
+		if(pad.agent_presence_emitted)
+			continue
+		pad.agent_presence_emitted = TRUE
+
+		var/area/pad_area = get_area(pad)
+		var/area_name = pad_area ? ai.sanitize_agent_text(pad_area.name, AI_AGENT_HOLOPAD_NAME_LIMIT) : "an unknown area"
+		var/requester_name = ai.sanitize_agent_text(requester.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
+		var/requester_job = requester.mind?.assigned_role?.title || "Unknown"
+		requester_job = ai.sanitize_agent_text(requester_job, AI_AGENT_HOLOPAD_NAME_LIMIT)
+
+		var/list/event = list(
+			"type" = "holopad_presence_request",
+			"time" = world.time / 10,
+			"source" = requester_name,
+			"job" = requester_job,
+			"text" = "[requester_name] requests your presence at [area_name].",
+			"ref" = REF(pad)
+		)
+
+		ai.enqueue_agent_event(event)
+
 #undef AI_AGENT_HOLOPAD_NAME_LIMIT

@@ -227,6 +227,33 @@
 		var/list/call_tags = controller.holopad_snapshot_state(pad)
 		TEST_ASSERT("incoming_call" in call_tags, "A pad with queued calls must report incoming_call")
 
+	// Presence-request emission (#76 follow-up): the AIrequest path records a requester on the pad;
+	// emit_holopad_presence_request_events serializes it once, dedupes subsequent calls, and
+	// re-emits when a new requester replaces the slot.
+	var/mob/living/carbon/human/presence_requester = allocate(/mob/living/carbon/human/consistent, core_turf)
+	presence_requester.name = "Test Requester"
+	pad.agent_presence_requester = presence_requester
+	pad.agent_presence_emitted = FALSE
+	var/events_before_presence = length(ai.pending_events)
+	controller.emit_holopad_presence_request_events(ai)
+	TEST_ASSERT_EQUAL(length(ai.pending_events), events_before_presence + 1, "A recorded presence request must emit one event")
+	var/list/presence_event = ai.pending_events[events_before_presence + 1]
+	TEST_ASSERT_EQUAL(presence_event["type"], "holopad_presence_request", "Presence events must carry the new event type")
+	TEST_ASSERT_EQUAL(presence_event["source"], "Test Requester", "Presence events must name the requester")
+	TEST_ASSERT_EQUAL(presence_event["ref"], REF(pad), "Presence events must target the requesting pad")
+	TEST_ASSERT(findtext(presence_event["text"], "requests your presence"), "Presence event text must describe the request")
+	controller.emit_holopad_presence_request_events(ai)
+	TEST_ASSERT_EQUAL(length(ai.pending_events), events_before_presence + 1, "An already-emitted request must not re-emit")
+	// A new request replaces the slot and emits again.
+	var/mob/living/carbon/human/second_requester = allocate(/mob/living/carbon/human/consistent, core_turf)
+	second_requester.name = "Second Requester"
+	pad.agent_presence_requester = second_requester
+	pad.agent_presence_emitted = FALSE
+	controller.emit_holopad_presence_request_events(ai)
+	TEST_ASSERT_EQUAL(length(ai.pending_events), events_before_presence + 2, "A new presence request must emit again")
+	pad.agent_presence_requester = null
+	pad.agent_presence_emitted = FALSE
+
 	// Clean up: disconnect any lingering holocalls so Destroy() is clean.
 	var/list/pad_calls = pad.holo_calls
 	if(pad_calls)

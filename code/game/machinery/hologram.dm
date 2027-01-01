@@ -57,6 +57,12 @@ Possible to do for anyone motivated enough:
 	var/list/holorays
 	/// To prevent request spam. ~Carn
 	var/last_request = 0
+	/// Most recent crew member who requested the AI's presence here, held for the agent
+	/// subsystem to serialize into a holopad_presence_request tick event (#76 follow-up).
+	/// Human AIs still get the href-based to_chat; this slot only feeds the agent pipeline.
+	var/mob/agent_presence_requester = null
+	/// Whether the current agent_presence_requester has already been emitted to the agent.
+	var/agent_presence_emitted = FALSE
 	/// Change to change how far the AI can move away from the holopad before deactivating
 	var/holo_range = 5
 	/// Array of /datum/holocalls that are calling US. this is only filled for holopads answering calls from another holopad
@@ -335,6 +341,11 @@ Possible to do for anyone motivated enough:
 				last_request = world.time
 				to_chat(usr, span_info("You requested an AI's presence."))
 				var/area/area = get_area(src)
+				// Hold the requester for the agent pipeline; agent-controlled AIs have no client
+				// to receive the href links below, so emit_holopad_presence_request_events turns
+				// this into a holopad_presence_request tick event instead (#76 follow-up).
+				agent_presence_requester = usr
+				agent_presence_emitted = FALSE
 				for(var/mob/living/silicon/ai/AI in GLOB.silicon_mobs)
 					if(!AI.client)
 						continue

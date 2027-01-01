@@ -221,6 +221,21 @@
 		var/obj/item/aicard/card = loc
 		card.update_appearance()
 
+/// Synchronous variant of [/mob/living/silicon/ai/proc/set_core_display_icon] for callers with no client and
+/// no tgui path (the AI agent's set_core_display action): takes a screen name directly, skips the preference
+/// lookup, and never sleeps — including for "Portrait", which resolves to its icon state rather than opening
+/// the portrait picker. Callers validate `option` against GLOB.ai_core_display_screens before calling this.
+/mob/living/silicon/ai/proc/set_core_display_icon_sync(option)
+	portrait_appearance = null
+
+	display_icon_override = resolve_ai_icon_sync(option)
+
+	update_appearance()
+
+	if(istype(loc, /obj/item/aicard))
+		var/obj/item/aicard/card = loc
+		card.update_appearance()
+
 /// Apply an AI's hologram preference
 /mob/living/silicon/ai/proc/apply_pref_hologram_display(client/player_client)
 	if(player_client.prefs?.read_preference(/datum/preference/choiced/ai_hologram_display))
@@ -380,6 +395,11 @@ GAME_VERB_HIDDEN(/mob/living/silicon/ai, ai_camera_track, "track") //Don't displ
 		eyeobj.glide_size = new_glide_size
 
 GAME_VERB(/mob/living/silicon/ai, toggle_anchor, "Toggle Floor Bolts", "AI Commands")
+	toggle_floor_bolts()
+
+/// Bolt or unbolt the AI core. Shared by [verb/toggle_anchor] and the agent's toggle_floor_bolts action;
+/// returns nothing, so callers detect no-ops via is_anchored.
+/mob/living/silicon/ai/proc/toggle_floor_bolts()
 	if(!isturf(loc)) // if their location isn't a turf
 		return // stop
 	if(stat == DEAD)

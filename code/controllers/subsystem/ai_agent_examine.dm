@@ -7,8 +7,6 @@
 
 /// Return sanitized examine text for a camera-visible entity from the latest snapshot.
 /datum/controller/subsystem/ai_agent/proc/handle_agent_examine(list/action, action_index)
-	if(!CONFIG_GET(flag/ai_agent_examine_enabled))
-		return agent_action_result("examine", action_index, FALSE, "disabled")
 	var/mob/living/silicon/ai/agent_controlled/ai = agent_ai
 	if(QDELETED(ai) || ai.stat == DEAD)
 		return agent_action_result("examine", action_index, FALSE, "dead")

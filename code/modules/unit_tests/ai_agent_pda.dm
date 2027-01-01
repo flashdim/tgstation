@@ -296,3 +296,162 @@
 	SEND_SIGNAL(ai.modularInterface, COMSIG_MODULAR_PDA_MESSAGE_RECEIVED, signal, "Assistant", "Displayed Sender")
 	event = ai.pending_events[1]
 	TEST_ASSERT_EQUAL(length_char(event["text"]), 500, "The notification prefix and PDA text must fit the v1 event limit")
+
+/// Attach-photo coverage: tick payload serialization, game-side ref validation, and real
+/// delivery of a registered picture asset. Literal bracket refs use raw strings throughout.
+/datum/unit_test/ai_agent_attach_photo
+	var/datum/controller/subsystem/ai_agent/original_controller
+	var/list/original_telecomms
+	var/mob/living/carbon/human/consistent/crew
+	var/received_messages = 0
+
+/datum/unit_test/ai_agent_attach_photo/Destroy()
+	if(original_controller)
+		SSai_agent = original_controller
+	if(crew)
+		crew.mind = null
+		crew = null
+	. = ..()
+	if(original_telecomms)
+		GLOB.telecomm_machines = original_telecomms
+
+/datum/unit_test/ai_agent_attach_photo/Run()
+	allocate(/datum/ai_agent_test_config_guard)
+	allocate(/datum/ai_agent_test_transport_config)
+	var/turf/visible_turf = run_loc_floor_bottom_left
+	var/mob/living/silicon/ai/agent_controlled/ai = allocate(/mob/living/silicon/ai/agent_controlled, visible_turf, null, /datum/ai_laws/default/asimov)
+	var/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/pda_roundtrip/controller = allocate(/datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/pda_roundtrip)
+	controller.agent_ai = ai
+	controller.reset_complete = TRUE
+	controller.round_id = "attach-photo"
+	controller.test_eye_visible_turfs = list(visible_turf)
+	original_controller = SSai_agent
+	SSai_agent = controller
+
+	crew = allocate(/mob/living/carbon/human/consistent, visible_turf)
+	crew.mind = allocate(/datum/mind)
+	crew.real_name = "Photo Subject"
+	crew.name = crew.real_name
+	var/obj/item/modular_computer/pda/pda = allocate(/obj/item/modular_computer/pda, crew)
+	pda.saved_identification = crew.name
+	pda.saved_job = "Assistant"
+	var/datum/computer_file/program/messenger/messenger = locate() in pda.stored_files
+	add_messenger(messenger)
+	RegisterSignal(pda, COMSIG_MODULAR_PDA_MESSAGE_RECEIVED, PROC_REF(on_pda_receive))
+
+	// Use receiver -> bus -> processor -> message server -> broadcaster, not a stubbed send.
+	original_telecomms = GLOB.telecomm_machines.Copy()
+	var/obj/machinery/telecomms/receiver/receiver = allocate(/obj/machinery/telecomms/receiver, visible_turf)
+	var/obj/machinery/telecomms/bus/bus = allocate(/obj/machinery/telecomms/bus, visible_turf)
+	var/obj/machinery/telecomms/processor/processor = allocate(/obj/machinery/telecomms/processor, visible_turf)
+	var/obj/machinery/telecomms/message_server/server = allocate(/obj/machinery/telecomms/message_server, visible_turf)
+	var/obj/machinery/telecomms/broadcaster/broadcaster = allocate(/obj/machinery/telecomms/broadcaster, visible_turf)
+	server.calibrating = 0
+	GLOB.telecomm_machines = list(receiver, bus, processor, server, broadcaster)
+	for(var/obj/machinery/telecomms/machine as anything in GLOB.telecomm_machines)
+		machine.on = TRUE
+	receiver.add_new_link(bus)
+	bus.add_new_link(processor)
+	bus.add_new_link(server)
+	server.add_new_link(broadcaster)
+
+	var/obj/item/camera/siliconcam/camera = ai.aicamera
+
+	// A camera holding no pictures must omit the field entirely.
+	controller.begin_tick()
+	var/list/tick = json_decode(controller.in_flight_request.body)
+	TEST_ASSERT_NULL(tick["photos"], "A camera holding no pictures must omit the photos field")
+	complete_tick(controller, list())
+
+	// Stored photos serialize with stable positional refs and sanitized names. Emit the
+	// same signal a real capture fires so the tracking wiring itself is under test.
+	SEND_SIGNAL(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo 1"))
+	SEND_SIGNAL(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("<b>Tagged</b>"))
+	SEND_SIGNAL(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo 3"))
+	controller.begin_tick()
+	tick = json_decode(controller.in_flight_request.body)
+	var/list/photos = tick["photos"]
+	TEST_ASSERT_EQUAL(length(photos), 3, "Every stored photo must be reported")
+	for(var/index in 1 to length(photos))
+		TEST_ASSERT_EQUAL(photos[index]["ref"], controller.agent_photo_ref(index), "Photo refs must use the stable positional scheme")
+	TEST_ASSERT_EQUAL(photos[1]["name"], "Test photo 1", "Photo names must reach the tick")
+	TEST_ASSERT_EQUAL(photos[2]["name"], "Tagged", "Photo names must be sanitized in the tick")
+	TEST_ASSERT_EQUAL(photos[3]["name"], "Test photo 3", "Photo order must follow append order")
+	complete_tick(controller, list())
+
+	// The cap reports only the most recent photos; refs stay globally stable.
+	for(var/index in 4 to 40)
+		SEND_SIGNAL(camera, COMSIG_CAMERA_IMAGE_CAPTURED, null, null, store_test_picture("Test photo [index]"))
+	controller.begin_tick()
+	tick = json_decode(controller.in_flight_request.body)
+	photos = tick["photos"]
+	TEST_ASSERT_EQUAL(length(photos), 32, "The tick must cap the reported photos")
+	TEST_ASSERT_EQUAL(photos[1]["ref"], controller.agent_photo_ref(9), "The oldest reported photo must be the ninth stored photo")
+	TEST_ASSERT_EQUAL(photos[length(photos)]["ref"], controller.agent_photo_ref(40), "The newest reported photo must be the fortieth stored photo")
+	complete_tick(controller, list())
+
+	// Malformed, out-of-range and non-text refs are rejected without delivery or cooldown.
+	var/list/action = list("type" = "pda_message", "target_ref" = REF(crew), "message" = "Photo test")
+	for(var/bad_case in list(@"[photo_zero]", @"[photo_0]", @"[photo_-1]", @"[photo_999]", @"[photo_abc]", "not-a-ref", @"[photo_1"))
+		controller.action_cooldowns = list()
+		action["photo_ref"] = bad_case
+		var/list/results = controller.handle_tick_actions(list(action))
+		TEST_ASSERT_EQUAL(results[1]["reason"], "invalid_ref", "Reject an invalid photo ref: [bad_case]")
+		TEST_ASSERT_EQUAL(received_messages, 0, "A rejected photo ref must not deliver: [bad_case]")
+		TEST_ASSERT(!controller.action_on_cooldown("pda_message", null), "A rejected photo ref must not start a cooldown")
+	for(var/bad_shape in list("", 5))
+		controller.action_cooldowns = list()
+		action["photo_ref"] = bad_shape
+		var/list/results = controller.handle_tick_actions(list(action))
+		TEST_ASSERT_EQUAL(results[1]["reason"], "invalid_args", "Reject a malformed photo_ref shape: [bad_shape]")
+		TEST_ASSERT_EQUAL(received_messages, 0, "A malformed photo_ref must not deliver: [bad_shape]")
+
+	// Unknown action keys remain rejected even for actions with optional fields.
+	controller.action_cooldowns = list()
+	action["photo_ref"] = controller.agent_photo_ref(1)
+	action["bogus_key"] = "x"
+	var/list/results = controller.handle_tick_actions(list(action))
+	TEST_ASSERT_EQUAL(results[1]["reason"], "invalid_args", "Unknown action keys must be rejected")
+	TEST_ASSERT_EQUAL(received_messages, 0, "An unknown action key must not deliver")
+
+	// A valid ref attaches the registered picture asset to the recipient's message.
+	controller.action_cooldowns = list()
+	action -= "bogus_key"
+	results = controller.handle_tick_actions(list(action))
+	TEST_ASSERT(results[1]["ok"], "A valid photo_ref must dispatch: [results[1]["reason"]]")
+	TEST_ASSERT_EQUAL(received_messages, 1, "The target PDA must receive the attached message")
+	var/datum/pda_chat/chat = messenger.find_chat_by_recipient(ai.name, TRUE)
+	TEST_ASSERT_NOTNULL(chat, "The recipient must store an automated AI conversation")
+	TEST_ASSERT_EQUAL(length(chat.messages), 1, "The recipient must store exactly one message")
+	var/datum/pda_message/stored_message = chat.messages[1]
+	TEST_ASSERT_NOTNULL(stored_message.photo_name, "The recipient's message must carry the photo asset key")
+	TEST_ASSERT_NOTNULL(SSassets.cache[stored_message.photo_name], "The attached photo asset must be registered")
+
+	// A pda_message without a photo_ref still delivers unattached. The body must differ
+	// from the previous message: telecomms broadcasters dedupe identical recent messages.
+	controller.action_cooldowns = list()
+	action -= "photo_ref"
+	action["message"] = "Photo test plain"
+	results = controller.handle_tick_actions(list(action))
+	TEST_ASSERT(results[1]["ok"], "A plain pda_message must still dispatch: [results[1]["reason"]]")
+	TEST_ASSERT_EQUAL(received_messages, 2, "The plain message must reach the target PDA")
+	stored_message = chat.messages[length(chat.messages)]
+	TEST_ASSERT_NULL(stored_message.photo_name, "A plain pda_message must not attach a photo")
+
+/// The representative service response is synthetic; HTTP is not under test here.
+/datum/unit_test/ai_agent_attach_photo/proc/complete_tick(datum/controller/subsystem/ai_agent/controller, list/actions)
+	var/datum/http_response/response = allocate(/datum/http_response)
+	response.status_code = 200
+	response.body = json_encode(list("version" = 1, "tick_id" = controller.in_flight_tick_id, "actions" = actions))
+	controller.finish_tick(response)
+	QDEL_NULL(controller.in_flight_request)
+
+/datum/unit_test/ai_agent_attach_photo/proc/store_test_picture(name)
+	var/datum/picture/photo = allocate(/datum/picture)
+	photo.picture_name = name
+	photo.picture_image = icon('icons/effects/effects.dmi', "nothing")
+	return photo
+
+/datum/unit_test/ai_agent_attach_photo/proc/on_pda_receive(datum/source, datum/signal/subspace/messaging/tablet_message/signal)
+	SIGNAL_HANDLER
+	received_messages++

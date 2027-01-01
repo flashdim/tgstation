@@ -4,9 +4,6 @@
 /// Allow controller-generated speech into agent perception.
 /datum/config_entry/flag/ai_agent_hear_controller_speech
 
-/// Allow the examine action, which returns examine text to the agent. Requires a service that accepts it.
-/datum/config_entry/flag/ai_agent_examine_enabled
-
 /// Send operator personality presets to a compatible agent service.
 /datum/config_entry/flag/ai_agent_personality_presets
 
@@ -24,9 +21,11 @@
 	default = 10
 	min_val = 1
 
-/// Timeout for an agent HTTP request, in seconds.
+/// Timeout for an agent HTTP request, in seconds. Must exceed the agent's internal
+/// generation deadline (11s): a lower value here discards an otherwise-valid response
+/// and re-sends the tick's events under a fresh tick_id, duplicating threads (#269).
 /datum/config_entry/number/ai_agent_timeout_seconds
-	default = 10
+	default = 15
 	min_val = 1
 	integer = FALSE
 

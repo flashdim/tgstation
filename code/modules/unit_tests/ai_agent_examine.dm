@@ -1,19 +1,3 @@
-/// Restore the examine config even if a test assertion aborts Run().
-/datum/ai_agent_test_examine_guard
-	var/datum/config_entry/flag/entry
-	var/old_value
-
-/datum/ai_agent_test_examine_guard/New(enabled = TRUE)
-	. = ..()
-	entry = config.entries_by_type[/datum/config_entry/flag/ai_agent_examine_enabled]
-	old_value = entry.config_entry_value
-	entry.config_entry_value = enabled
-
-/datum/ai_agent_test_examine_guard/Destroy()
-	entry.config_entry_value = old_value
-	entry = null
-	return ..()
-
 /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/examine_test
 	abstract_type = /datum/controller/subsystem/ai_agent/test_reset/camera_snapshot/examine_test
 
@@ -42,13 +26,7 @@
 	var/obj/machinery/door/airlock/door = allocate(/obj/machinery/door/airlock, seen_turf)
 	door.invisibility = 0
 
-	// Disabled by default config.
-	var/datum/ai_agent_test_examine_guard/off_guard = new(FALSE)
 	controller.build_tick_snapshot()
-	TEST_ASSERT_EQUAL(examine(controller, REF(door))["reason"], "disabled", "Examine must be gated by config")
-	TEST_ASSERT(!("examine_text" in examine(controller, REF(door))), "Disabled examine must not send text")
-	qdel(off_guard)
-	allocate(/datum/ai_agent_test_examine_guard)
 
 	// Visible snapshot entities can be examined, and a client-less AI is fine.
 	controller.action_cooldowns = list()

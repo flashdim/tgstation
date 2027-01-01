@@ -83,8 +83,10 @@
 
 /// Emit holopad_call events from visible pads with queued incoming calls (#76).
 /// Called during tick construction after build_tick_snapshot to serialize untrusted caller data.
-/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai, obj/machinery/camera/source_camera, turf/view_turf)
+/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai, obj/machinery/camera/source_camera, list/visible_turfs)
 	if(!istype(ai, /mob/living/silicon/ai/agent_controlled))
+		return
+	if(!islist(visible_turfs) || !length(visible_turfs))
 		return
 
 	var/static/datum/holocall/last_emitted_call = null
@@ -93,7 +95,7 @@
 			continue
 
 		var/turf/pad_turf = get_turf(pad)
-		if(!pad_turf || pad_turf != view_turf)
+		if(!pad_turf || !(pad_turf in visible_turfs))
 			continue
 
 		for(var/datum/holocall/holo_call as anything in pad.holo_calls)

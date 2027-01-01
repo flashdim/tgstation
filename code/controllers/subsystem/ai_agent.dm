@@ -746,12 +746,18 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		return null
 	
 	// Emit holopad_call events from queued incoming calls (#76)
-	if(agent_ai)
+	if(agent_ai && can_perceive_camera())
 		var/mob/eye/camera/ai/eye = agent_ai.eyeobj
 		if(eye)
-			var/turf/view_turf = get_turf(eye)
-			emit_holopad_call_events(agent_ai, eye, view_turf)
-	
+			var/list/eye_visible_turfs = get_eye_visible_turfs()
+			if(islist(eye_visible_turfs))
+				var/list/visible_turfs = list()
+				for(var/turf/seen_turf as anything in eye_visible_turfs)
+					if(!is_camera_visible_turf(seen_turf))
+						continue
+					visible_turfs += seen_turf
+				if(length(visible_turfs))
+					emit_holopad_call_events(agent_ai, eye, visible_turfs)
 	var/list/payload = list("laws" = laws, "status" = status, "camera" = camera, "snapshot" = snapshot)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))

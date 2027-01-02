@@ -12,6 +12,10 @@
 #define AI_AGENT_MAX_RADIO_CHANNELS 32
 #define AI_AGENT_MAX_RADIO_CHANNEL_LENGTH 64
 #define AI_AGENT_ACTION_COOLDOWN (1 SECONDS)
+/// Periodic full re-send of the camera destination catalog. The delta protocol assumes the
+/// agent retained its cached catalog, but an agent restart is invisible to this subsystem;
+/// without a periodic anchor the agent could wait forever for a list it never saw.
+#define AI_AGENT_CAMERA_DESTINATIONS_RESYNC_DS (60 SECONDS)
 #define AI_AGENT_DOOR_ACTION_COOLDOWN (5 SECONDS)
 #define AI_AGENT_GLOBAL_DOOR_ACTION_COOLDOWN (1 SECONDS)
 #define AI_AGENT_STATION_NAME_LIMIT 80
@@ -44,6 +48,8 @@ SUBSYSTEM_DEF(ai_agent)
 	var/list/last_camera_destinations
 	var/last_camera_destinations_truncated = FALSE
 	var/camera_destinations_initialized = FALSE
+	/// World.time at which the next tick must carry the full destination catalog again.
+	var/next_camera_destinations_resync_at = 0
 	var/list/in_flight_camera_destinations
 	var/in_flight_camera_destinations_truncated = FALSE
 	var/in_flight_camera_destinations_included = FALSE
@@ -141,6 +147,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	last_camera_destinations = null
 	last_camera_destinations_truncated = FALSE
 	camera_destinations_initialized = FALSE
+	next_camera_destinations_resync_at = 0
 	in_flight_camera_destinations = null
 	in_flight_camera_destinations_truncated = FALSE
 	in_flight_camera_destinations_included = FALSE
@@ -355,6 +362,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	if(reset_complete)
 		reset_pending = FALSE
 		personality_presets_pending = TRUE
+		// A completed reset means the agent rebuilt its session state from scratch, so any
+		// destinations baseline this subsystem kept from before the reset is stale. Force the
+		// next tick to carry the full catalog again instead of trusting the delta protocol.
+		camera_destinations_initialized = FALSE
+		last_camera_destinations = null
+		last_camera_destinations_truncated = FALSE
+		next_camera_destinations_resync_at = 0
 		retry_delay = 1 SECONDS
 	else
 		report_failure("AI agent reset failed; retrying with backoff.")
@@ -455,9 +469,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 	result -= "destinations_delta"
 	result -= "destinations_truncated"
 
-	if(!camera_destinations_initialized || truncated != last_camera_destinations_truncated)
+	// Full-send conditions: nothing cached yet, truncation state changed, or the periodic
+	// resync deadline passed (an agent restart is invisible otherwise; see the define above).
+	var/needs_full_destinations = !camera_destinations_initialized || truncated != last_camera_destinations_truncated || world.time >= next_camera_destinations_resync_at
+	if(needs_full_destinations)
 		result["destinations"] = destinations
 		result["destinations_truncated"] = truncated
+		next_camera_destinations_resync_at = world.time + AI_AGENT_CAMERA_DESTINATIONS_RESYNC_DS
 		return result
 
 	if(json_encode(destinations) == json_encode(last_camera_destinations))
@@ -745,19 +763,13 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 		schedule_retry()
 		return null
 	
-	// Emit holopad_call events from queued incoming calls (#76)
-	if(agent_ai && can_perceive_camera())
-		var/mob/eye/camera/ai/eye = agent_ai.eyeobj
-		if(eye)
-			var/list/eye_visible_turfs = get_eye_visible_turfs()
-			if(islist(eye_visible_turfs))
-				var/list/visible_turfs = list()
-				for(var/turf/seen_turf as anything in eye_visible_turfs)
-					if(!is_camera_visible_turf(seen_turf))
-						continue
-					visible_turfs += seen_turf
-				if(length(visible_turfs))
-					emit_holopad_call_events(agent_ai, eye, visible_turfs)
+	// Emit queued incoming-call and recorded presence-request events (#76 follow-up). Neither is
+	// gated on camera visibility: a ringing pad or a presence request is exactly what should prompt
+	// the agent to jump its camera toward it, and visibility gating meant calls were only ever
+	// reported when the view already happened to be on the pad.
+	if(agent_ai)
+		emit_holopad_call_events(agent_ai)
+		emit_holopad_presence_request_events(agent_ai)
 	var/list/payload = list("laws" = laws, "status" = status, "camera" = camera, "snapshot" = snapshot)
 	var/station_name = serialize_station_name()
 	if(!isnull(station_name))
@@ -833,6 +845,7 @@ GLOBAL_VAR_INIT(ai_agent_announcement_cooldown_until, 0)
 #undef AI_AGENT_MAX_SNAPSHOT_ENTITIES
 #undef AI_AGENT_SNAPSHOT_TEXT_LIMIT
 #undef AI_AGENT_STATION_NAME_LIMIT
+#undef AI_AGENT_CAMERA_DESTINATIONS_RESYNC_DS
 
 /datum/controller/subsystem/ai_agent/proc/serialize_status(mob/living/silicon/ai/ai)
 	if(QDELETED(ai) || !istext(ai.name) || !isnum(ai.health) || !isnum(ai.maxHealth))

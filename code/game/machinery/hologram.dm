@@ -57,6 +57,12 @@ Possible to do for anyone motivated enough:
 	var/list/holorays
 	/// To prevent request spam. ~Carn
 	var/last_request = 0
+	/// Most recent crew member who requested the AI's presence here, held for the agent
+	/// subsystem to serialize into a holopad_presence_request tick event (#76 follow-up).
+	/// Human AIs still get the href-based to_chat; this slot only feeds the agent pipeline.
+	var/mob/agent_presence_requester = null
+	/// Whether the current agent_presence_requester has already been emitted to the agent.
+	var/agent_presence_emitted = FALSE
 	/// Change to change how far the AI can move away from the holopad before deactivating
 	var/holo_range = 5
 	/// Array of /datum/holocalls that are calling US. this is only filled for holopads answering calls from another holopad
@@ -335,6 +341,11 @@ Possible to do for anyone motivated enough:
 				last_request = world.time
 				to_chat(usr, span_info("You requested an AI's presence."))
 				var/area/area = get_area(src)
+				// Hold the requester for the agent pipeline; agent-controlled AIs have no client
+				// to receive the href links below, so emit_holopad_presence_request_events turns
+				// this into a holopad_presence_request tick event instead (#76 follow-up).
+				agent_presence_requester = usr
+				agent_presence_emitted = FALSE
 				for(var/mob/living/silicon/ai/AI in GLOB.silicon_mobs)
 					if(!AI.client)
 						continue
@@ -587,12 +598,14 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 
 	for(var/datum/holocall/holocall_to_update as anything in holo_calls)
 		if(holocall_to_update.connected_holopad == src)//if we answered this call originating from another holopad
+			holocall_to_update.note_activity()//Relayed speech keeps the call alive against idle auto-close.
 			if(speaker == holocall_to_update.hologram && holocall_to_update.user.client?.prefs.read_preference(/datum/preference/toggle/enable_runechat))
 				holocall_to_update.user.create_chat_message(speaker, message_language, raw_message, spans)
 			else
 				holocall_to_update.user.Hear(speaker, message_language, raw_message, radio_freq, radio_freq_name, radio_freq_color, spans, message_mods, message_range = INFINITY)
 
 	if(outgoing_call?.hologram && speaker == outgoing_call.user)
+		outgoing_call.note_activity()//The caller's own speech counts as activity too.
 		outgoing_call.hologram.say(raw_message, spans = spans, sanitize = FALSE, language = message_language, message_mods = message_mods)
 
 	if(record_mode && speaker == record_user)
@@ -709,6 +722,9 @@ For the other part of the code, check silicon say.dm. Particularly robot talk.*/
 	if(!isliving(owner))
 		return TRUE
 	var/mob/living/user = owner
+	// Agent-controlled AIs don't have a client but are always valid
+	if(istype(user, /mob/living/silicon/ai/agent_controlled))
+		return !user.incapacitated
 	if(user.incapacitated || !user.client)
 		return FALSE
 	return TRUE

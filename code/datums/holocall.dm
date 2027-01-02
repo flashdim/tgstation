@@ -34,6 +34,8 @@
 	var/call_start_time
 	///calls from a head of staff autoconnect, if the receiving pad is not secure.
 	var/head_call = FALSE
+	///world.time of the last relayed speech on a connected call; idle calls auto-close (#76 follow-up)
+	var/last_activity_time
 
 //creates a holocall made by `call_source` from `calling_pad` to `callees`
 /datum/holocall/New(mob/living/call_source, obj/machinery/holopad/calling_pad, list/callees, elevated_access = FALSE)
@@ -148,6 +150,7 @@
 			previously_answered_holocall.Disconnect(answering_holopad)
 
 	connected_holopad = answering_holopad
+	last_activity_time = world.time
 
 	if(!Check())
 		return
@@ -163,6 +166,10 @@
 	hangup.Grant(user)
 	playsound(answering_holopad, 'sound/machines/ping.ogg', 100)
 	answering_holopad.say("Connection established.")
+
+///Records speech activity so the idle auto-close in Check() measures silence from the last word.
+/datum/holocall/proc/note_activity()
+	last_activity_time = world.time
 
 //Checks the validity of a holocall and qdels itself if it's not. Returns TRUE if valid, FALSE otherwise
 /datum/holocall/proc/Check()
@@ -180,6 +187,12 @@
 			. = world.time < (call_start_time + HOLOPAD_MAX_DIAL_TIME)
 			if(!.)
 				calling_holopad.say("No answer received.")
+		else if(world.time > (last_activity_time + HOLOPAD_CALL_IDLE_TIMEOUT))
+			//Connected but silent for too long: close instead of holding the line open
+			//indefinitely (#76 follow-up; agents and callers alike can just wander off).
+			testing("Holocall idle timeout")
+			calling_holopad.say("Connection closed due to inactivity.")
+			. = FALSE
 
 	if(!.)
 		testing("Holocall Check fail")

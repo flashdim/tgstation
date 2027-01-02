@@ -36,6 +36,13 @@
 
 	// Logs "HOLOPAD in [area]" via log_sayverb_talk and speaks through the hologram overlay.
 	ai.holopad_talk(message)
+
+	// Agent speech is call activity too, so an answered call doesn't idle-close mid-conversation
+	// (HOLOPAD_CALL_IDLE_TIMEOUT); the pad's Hear() relay may not see hologram speech directly.
+	for(var/datum/holocall/call as anything in pad.holo_calls)
+		call.note_activity()
+	if(pad.outgoing_call)
+		pad.outgoing_call.note_activity()
 	return agent_action_result("speak_via_holopad", action_index, TRUE)
 
 /datum/controller/subsystem/ai_agent/proc/handle_agent_hangup_holopad(list/action, action_index)
@@ -101,21 +108,20 @@
 	pad.clear_holo(ai)
 	return agent_action_result("project_off_holopad", action_index, TRUE)
 
-/// Emit holopad_call events from visible pads with queued incoming calls (#76).
+/// Emit holopad_call events from pads with queued incoming calls (#76).
 /// Called during tick construction after build_tick_snapshot to serialize untrusted caller data.
-/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai, obj/machinery/camera/source_camera, list/visible_turfs)
+/// Deliberately not gated on camera visibility, same reasoning as the presence-request emitter:
+/// a ringing pad is exactly what should pull the agent's view toward it. Gating meant calls only
+/// ever reached the agent when the camera already happened to look at the pad, so answering one
+/// from anywhere else timed out with "No answer received." The event text names the pad's area so
+/// the agent can jump straight to the right camera.
+/datum/controller/subsystem/ai_agent/proc/emit_holopad_call_events(mob/living/silicon/ai/agent_controlled/ai)
 	if(!istype(ai, /mob/living/silicon/ai/agent_controlled))
-		return
-	if(!islist(visible_turfs) || !length(visible_turfs))
 		return
 
 	var/static/datum/holocall/last_emitted_call = null
 	for(var/obj/machinery/holopad/pad as anything in SSmachines.get_machines_by_type_and_subtypes(/obj/machinery/holopad))
 		if(QDELETED(pad) || !pad.is_operational || !LAZYLEN(pad.holo_calls))
-			continue
-
-		var/turf/pad_turf = get_turf(pad)
-		if(!pad_turf || !(pad_turf in visible_turfs))
 			continue
 
 		for(var/datum/holocall/holo_call as anything in pad.holo_calls)
@@ -136,13 +142,15 @@
 			var/caller_name = ai.sanitize_agent_text(caller_mob.name, AI_AGENT_HOLOPAD_NAME_LIMIT)
 			var/caller_job = caller_mob.mind?.assigned_role?.title || "Unknown"
 			caller_job = ai.sanitize_agent_text(caller_job, AI_AGENT_HOLOPAD_NAME_LIMIT)
+			var/area/pad_area = get_area(pad)
+			var/area_name = pad_area ? ai.sanitize_agent_text(pad_area.name, AI_AGENT_HOLOPAD_NAME_LIMIT) : "an unknown area"
 
 			var/list/event = list(
 				"type" = "holopad_call",
 				"time" = world.time / 10,
 				"source" = caller_name,
 				"job" = caller_job,
-				"text" = "Incoming call from [caller_name]",
+				"text" = "Incoming call from [caller_name] at [area_name].",
 				"ref" = REF(pad)
 			)
 

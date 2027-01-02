@@ -261,6 +261,52 @@
 			if(!QDELETED(lingering))
 				qdel(lingering)
 		pad_calls.Cut()
+	// Call-event emission (#76 follow-up): queued incoming calls must emit regardless of where the
+	// AI's camera happens to look (no visibility gate), and the text must name the pad's area so
+	// the agent can jump to a pad it cannot see yet.
+	if(pad.holo_calls)
+		for(var/datum/holocall/stale_call as anything in pad.holo_calls)
+			if(!QDELETED(stale_call))
+				qdel(stale_call)
+		pad.holo_calls.Cut()
+	var/datum/holocall/emitted_call = make_call(caller_mob, caller_pad, pad)
+	if(emitted_call)
+		var/events_before_call_emit = length(ai.pending_events)
+		controller.emit_holopad_call_events(ai)
+		TEST_ASSERT_EQUAL(length(ai.pending_events), events_before_call_emit + 1, "A queued incoming call must emit exactly one event with no camera-visibility gate")
+		var/list/call_event = ai.pending_events[events_before_call_emit + 1]
+		TEST_ASSERT_EQUAL(call_event["type"], "holopad_call", "Call events must carry the holopad_call type")
+		TEST_ASSERT_EQUAL(call_event["source"], caller_mob.name, "Call events must name the caller")
+		TEST_ASSERT_EQUAL(call_event["ref"], REF(pad), "Call events must target the ringing pad")
+		var/area/call_area = get_area(pad)
+		TEST_ASSERT(call_area && findtext(call_event["text"], call_area.name), "Call event text must name the pad's area for camera navigation")
+		qdel(emitted_call)
+	else
+		TEST_FAIL("Holocall fixture could not be constructed; call emission not exercised")
+
+	// Idle auto-close (#76 follow-up): a connected call silent for longer than
+	// HOLOPAD_CALL_IDLE_TIMEOUT must close in Check() instead of holding the line open forever;
+	// recent speech (note_activity) must keep it alive.
+	var/datum/holocall/idle_call = make_call(caller_mob, caller_pad, pad)
+	if(idle_call)
+		idle_call.connected_holopad = pad // pretend the call connected without the full Answer() setup
+		idle_call.last_activity_time = world.time - (HOLOPAD_CALL_IDLE_TIMEOUT + 10)
+		var/idle_check_result = idle_call.Check()
+		TEST_ASSERT(!idle_check_result, "Check() must report a silent connected call as invalid")
+		TEST_ASSERT(QDELETED(idle_call), "A call idle past HOLOPAD_CALL_IDLE_TIMEOUT must be qdel'd by Check()")
+	else
+		TEST_FAIL("Holocall fixture could not be constructed; idle-close not exercised")
+
+	var/datum/holocall/active_call = make_call(caller_mob, caller_pad, pad)
+	if(active_call)
+		active_call.connected_holopad = pad
+		active_call.last_activity_time = world.time
+		TEST_ASSERT(active_call.Check(), "A connected call with recent speech must stay valid")
+		TEST_ASSERT(!QDELETED(active_call), "Recent activity must not idle-close the call")
+		qdel(active_call)
+	else
+		TEST_FAIL("Holocall fixture could not be constructed; activity keep-alive not exercised")
+
 	var/list/caller_calls = caller_pad.holo_calls
 	if(caller_calls)
 		caller_calls.Cut()

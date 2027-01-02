@@ -39,8 +39,9 @@
 
 	// Agent speech is call activity too, so an answered call doesn't idle-close mid-conversation
 	// (HOLOPAD_CALL_IDLE_TIMEOUT); the pad's Hear() relay may not see hologram speech directly.
-	for(var/datum/holocall/call as anything in pad.holo_calls)
-		call.note_activity()
+	// NB: `call` is a DM keyword and cannot be used as a variable name.
+	for(var/datum/holocall/active_call as anything in pad.holo_calls)
+		active_call.note_activity()
 	if(pad.outgoing_call)
 		pad.outgoing_call.note_activity()
 	return agent_action_result("speak_via_holopad", action_index, TRUE)
